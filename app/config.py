@@ -28,6 +28,15 @@ class Settings(BaseSettings):
     # Required: set INGEST_API_KEY in the environment or .env.
     ingest_api_key: str
 
+    # Bootstrap admin: on a fresh install with no users at all, the first
+    # registered user becomes admin so there is an account able to run
+    # admin-only endpoints without hand-editing the database. This only
+    # ever applies while the users table is empty. In production, register
+    # the first admin through a controlled path, then set
+    # BOOTSTRAP_FIRST_USER_ADMIN=false (and ideally close public
+    # registration) so no later signup can claim admin this way.
+    bootstrap_first_user_admin: bool = True
+
     # Per-client-IP fixed-window rate limits.
     login_rate_limit_per_minute: int = 10
     ingest_rate_limit_per_minute: int = 120
