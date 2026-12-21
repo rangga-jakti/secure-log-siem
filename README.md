@@ -24,7 +24,12 @@ the queue, not one alert per attempt past the threshold.
 The anomaly scan is statistical, not a verdict, which is why its alerts
 are medium severity and meant for analyst review while the rule engine
 carries the high-confidence detections. On this demo it flags exactly
-the two attacker sources and no normal host. Sources with fewer than
+the two attacker sources and no normal host. That is not a claim that
+the scan is free of false positives: its contamination value (0.08)
+was chosen to match the attacker share in this demo population, and
+IsolationForest always flags roughly that share of sources, so on a
+quiet day with no attack it would still flag some normal hosts. Treat
+its output as a review queue, not a verdict. Sources with fewer than
 three events in the window are not scored at all, since one event is not
 a behavior pattern.
 
