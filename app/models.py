@@ -91,4 +91,23 @@ class Alert(Base):
     triggering_event_id = Column(Integer, ForeignKey("events.id"), nullable=True)
     mitre_technique_id = Column(String(16), nullable=True)         # e.g. "T1110"
     mitre_technique_name = Column(String(128), nullable=True)      # e.g. "Brute Force"
+    status = Column(String(32), default="new", index=True, nullable=False)
+    assignee = Column(String(128), nullable=True)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+
+    notes = relationship("AlertNote", back_populates="alert", cascade="all, delete-orphan")
     triggering_event = relationship("Event", back_populates="alerts")
+
+
+class AlertNote(Base):
+    """Investigation note attached to an alert by an analyst."""
+    __tablename__ = "alert_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    alert_id = Column(Integer, ForeignKey("alerts.id"), index=True, nullable=False)
+    author = Column(String(128), nullable=False)
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
+
+    alert = relationship("Alert", back_populates="notes")

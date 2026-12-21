@@ -128,6 +128,52 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 CI runs the same suite with a coverage floor, so a change that drops
 critical-path coverage fails the build instead of slipping through.
 
+## Detection library
+
+Every alert carries a MITRE ATT&CK technique mapping for triage.
+
+| Rule | Signal | MITRE |
+|---|---|---|
+| `brute_force_login` | Repeated failed logins from one IP | T1110 Brute Force |
+| `credential_stuffing` | Many distinct usernames failing from one IP | T1110.004 Credential Stuffing |
+| `port_scan` | Many distinct destination ports from one IP | T1046 Network Service Discovery |
+| `suspicious_process` | Watched process names (mimikatz, psexec, ...) | T1059 Command and Scripting Interpreter |
+| `privilege_escalation` | Admin-group adds, sudo, escalation events | T1068 Exploitation for Privilege Escalation |
+| `data_exfiltration` | Large outbound bytes, single event or window sum | T1048 Exfiltration Over Alternative Protocol |
+| `impossible_travel` | Same user, two places, faster than a plane | T1078 Valid Accounts |
+| `beaconing` | Regular-interval connections to one destination | T1071 Application Layer Protocol |
+| `brute_force_then_success` | Correlation: failures then a success, same IP | T1110 Brute Force |
+| `recon_then_execution` | Correlation: scanning then suspicious process | T1046 Network Service Discovery |
+
+Thresholds are environment-configurable; see `.env.example`. Events may
+carry `destination_ip`, `bytes_out`, `country`, `latitude`, `longitude`,
+and `occurred_at` to feed the geo, volume, and timing rules.
+
+## Ingestion
+
+- **JSON** (`POST /ingest`): one event or a batch list, capped by
+  `INGEST_MAX_BATCH_SIZE`.
+- **Syslog** (`POST /ingest/syslog`): RFC 5424 and RFC 3164 lines as
+  `text/plain`. Recognized auth messages become typed events
+  (`login_failed`, `login_success`, `privilege_escalation`); unparseable
+  lines are rejected with the line number instead of silently dropped.
+- **Deduplication:** every event is fingerprinted (SHA-256 of its canonical
+  fields). An identical event re-sent inside `INGEST_DEDUP_WINDOW_SECONDS`
+  is counted in the response `duplicates` field and skipped, so agent
+  retries do not create duplicate events or alerts. Senders with genuinely
+  repeated events should include a unique `raw_payload.event_id` per event.
+
+## Alert investigation and webhooks
+
+Alerts move through `new -> acknowledged -> investigating -> resolved /
+closed` via `PATCH /alerts/{id}` (status and assignee), with analyst notes
+at `POST /alerts/{id}/notes`. Acknowledging auto-assigns the alert to the
+analyst when no assignee is set.
+
+Set `WEBHOOK_URL` to receive new alerts as signed JSON POSTs
+(`X-Siem-Signature: sha256=<hmac>` when `WEBHOOK_SECRET` is set). Delivery
+is best-effort: a failing webhook is logged and never fails ingestion.
+
 ## Security
 
 - **No default secrets.** `SECRET_KEY`, `INGEST_API_KEY`, and (for
@@ -165,6 +211,11 @@ critical-path coverage fails the build instead of slipping through.
 | `GET /alerts` | JWT | Query alerts, filter by resolved/severity |
 | `PATCH /alerts/{id}/resolve` | JWT | Mark an alert resolved |
 | `POST /alerts/scan-anomalies` | JWT (admin) | Run the IsolationForest batch scan |
+| `POST /ingest/syslog` | API key header | Push RFC 5424 / RFC 3164 syslog lines |
+| `GET /alerts/{id}` | JWT | One alert with status, assignee, MITRE mapping |
+| `PATCH /alerts/{id}` | JWT | Acknowledge, assign, investigate, resolve, close |
+| `POST /alerts/{id}/notes` | JWT | Add an investigation note |
+| `GET /alerts/{id}/notes` | JWT | List investigation notes |
 
 ## What's deliberately out of scope for this MVP
 

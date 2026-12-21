@@ -10,6 +10,7 @@ from app.database import get_db
 from app.detection.rules import run_rules
 from app.ingestion import event_fingerprint, is_duplicate, parse_syslog
 from app.rate_limit import rate_limit_ingest
+from app.webhooks import send_alert_webhooks
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -70,6 +71,11 @@ def _store_events(db: Session, events_in: List[schemas.EventIn]) -> schemas.Inge
         accepted += 1
 
     db.commit()
+    if alert_ids:
+        new_alerts = (
+            db.query(models.Alert).filter(models.Alert.id.in_(alert_ids)).all()
+        )
+        send_alert_webhooks(new_alerts)
     return schemas.IngestResult(
         accepted=accepted,
         duplicates=duplicates,

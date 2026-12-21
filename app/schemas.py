@@ -75,5 +75,28 @@ class AlertOut(BaseModel):
     resolved: bool
     mitre_technique_id: Optional[str] = None
     mitre_technique_name: Optional[str] = None
+    status: str = "new"
+    assignee: Optional[str] = None
     created_at: datetime
     triggering_event_id: Optional[int]
+
+
+class AlertUpdate(BaseModel):
+    status: Optional[str] = Field(
+        default=None,
+        pattern="^(new|acknowledged|investigating|resolved|closed)$",
+    )
+    assignee: Optional[str] = Field(default=None, max_length=128)
+
+
+class AlertNoteIn(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class AlertNoteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    alert_id: int
+    author: str
+    body: str
+    created_at: datetime

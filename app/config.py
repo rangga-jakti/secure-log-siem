@@ -55,6 +55,12 @@ class Settings(BaseSettings):
     beaconing_window_seconds: int = 3600
     correlation_window_seconds: int = 1800
 
+    # Optional alert webhook. When set, new alerts are POSTed as JSON with
+    # an HMAC-SHA256 signature header (X-Siem-Signature) if a secret is set.
+    webhook_url: str = ""
+    webhook_secret: str = ""
+    webhook_timeout_seconds: float = 5.0
+
     @field_validator("secret_key")
     @classmethod
     def secret_key_must_be_strong(cls, value: str) -> str:
