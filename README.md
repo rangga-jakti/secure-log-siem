@@ -10,18 +10,23 @@ pipeline is structured.
 
 ## Demo
 
-Short terminal run: start the API, seed normal traffic plus a brute-force
-burst, a port scan, and a suspicious process, then read the alerts back.
-On this run that was 36 events and 8 rule-engine alerts:
-4 brute_force_login, 2 port_scan, 1 suspicious_process, and
-1 privilege_escalation.
+Short terminal run: start the API, seed normal traffic from two dozen
+hosts plus a brute-force burst, a port scan, and a suspicious process,
+then read the alerts back. The seed is fixed, so every run produces the
+same numbers: 263 events and 4 rule-engine alerts, one each of
+brute_force_login, port_scan, suspicious_process, and
+privilege_escalation. Repeat alerts for the same rule and source IP are
+suppressed inside a five-minute window, so one burst is one incident in
+the queue, not one alert per attempt past the threshold.
 
 ![Terminal demo](docs/demo.gif)
 
-The anomaly scan is statistical, not a verdict. On this small demo
-dataset it also flags a normal host, which is why its alerts are medium
-severity and meant for analyst review, while the rule engine carries the
-high-confidence detections.
+The anomaly scan is statistical, not a verdict, which is why its alerts
+are medium severity and meant for analyst review while the rule engine
+carries the high-confidence detections. On this demo it flags exactly
+the two attacker sources and no normal host. Sources with fewer than
+three events in the window are not scored at all, since one event is not
+a behavior pattern.
 
 ![Anomaly scan result](docs/anomaly-scan-demo.png)
 
@@ -192,12 +197,15 @@ rates, and the table says so plainly:
 
 | Model | Precision | Recall | False positive rate |
 |---|---|---|---|
-| IsolationForest | 0.857 | 1.000 | 0.017 |
+| IsolationForest | 1.000 | 1.000 | 0.000 |
 | Rule baseline (distinct ports >= 20) | 1.000 | 1.000 | 0.000 |
 
-The rule baseline wins on this dataset because attacker port counts are
-separable by construction. The anomaly layer earns its keep on behavior
-no single threshold describes; it does not replace the rules.
+Both models score perfectly here because attacker behavior is separable
+by construction in synthetic data, so treat this as a pipeline sanity
+check, not a detection-rate claim. The evaluation uses the same
+contamination value the live detector ships with, so the table measures
+the detector that actually runs. The anomaly layer earns its keep on
+behavior no single threshold describes; it does not replace the rules.
 
 A full walkthrough from a clean clone is in [docs/demo.md](docs/demo.md),
 with sample payloads in `examples/`.
