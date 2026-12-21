@@ -1,15 +1,13 @@
 """
-Simulates realistic traffic — normal background noise PLUS a brute-force
-burst, a port scan, and a suspicious-process event — against a running
+Simulates realistic traffic, normal background noise PLUS a brute-force
+burst, a port scan, and a suspicious-process event, against a running
 instance of the API. This is what a reviewer / HR person runs to see the
 whole system light up with alerts in under a minute.
 
 Usage:
-    INGEST_API_KEY=... python scripts/seed_demo_data.py [--base-url http://localhost:8000]
+    python scripts/seed_demo_data.py [--base-url http://localhost:8000]
 """
 import argparse
-import os
-import sys
 import random
 import time
 
@@ -82,12 +80,6 @@ def main(base_url: str, api_key: str):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://localhost:8000")
-    parser.add_argument(
-        "--api-key",
-        default=os.environ.get("INGEST_API_KEY"),
-        help="Ingest API key (defaults to the INGEST_API_KEY environment variable)",
-    )
+    parser.add_argument("--api-key", default="dev-ingest-key-change-me")
     args = parser.parse_args()
-    if not args.api_key:
-        sys.exit("Set INGEST_API_KEY in your environment or pass --api-key")
     main(args.base_url, args.api_key)

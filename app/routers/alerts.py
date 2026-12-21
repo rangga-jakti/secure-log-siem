@@ -49,7 +49,7 @@ def trigger_anomaly_scan(
 ):
     """
     Admin-only: runs the IsolationForest batch scan on demand. In production
-    this would also run on a schedule (cron / Celery beat) — exposing it as
+    this would also run on a schedule (cron / Celery beat), exposing it as
     an endpoint too makes it demoable and testable without waiting for a timer.
     """
     new_alerts = scan_for_anomalies(db, lookback_hours=lookback_hours)

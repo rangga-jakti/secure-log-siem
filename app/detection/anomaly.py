@@ -3,7 +3,7 @@ Statistical anomaly detection, deliberately separated from the rule engine.
 
 Design decision worth calling out: rules run per-event, in real time, because
 "5 failed logins in 60s" is meaningful with zero context. IsolationForest is
-NOT run per-event — an anomaly score is only meaningful *relative to a
+NOT run per-event, an anomaly score is only meaningful *relative to a
 population*. So this module works as a periodic batch scan: it aggregates
 recent behavior per source_ip into a feature vector, fits IsolationForest
 across all sources at once, and flags the outliers. Triggered via an admin
@@ -100,7 +100,7 @@ def scan_for_anomalies(db: Session, lookback_hours: int = 24) -> list[models.Ale
                 severity=models.Severity.medium,
                 description=(
                     f"Source {row.source_ip} flagged as statistical outlier over last "
-                    f"{lookback_hours}h — {int(row.event_count)} events, "
+                    f"{lookback_hours}h, {int(row.event_count)} events, "
                     f"{int(row.distinct_ports)} distinct ports, "
                     f"{row.failed_login_ratio:.0%} failed-login ratio "
                     f"(isolation score {row.score_raw:.3f})"

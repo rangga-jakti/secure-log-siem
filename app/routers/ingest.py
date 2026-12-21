@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 from app import models, schemas, auth
 from app.database import get_db
 from app.detection.rules import run_rules
-from app.rate_limit import rate_limit_ingest
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -16,13 +15,12 @@ def ingest_events(
     payload: Union[schemas.EventIn, List[schemas.EventIn]],
     db: Session = Depends(get_db),
     _: None = Depends(auth.verify_ingest_key),
-    _rate: None = Depends(rate_limit_ingest),
 ):
     """
     Accepts a single event or a batch (list) so a log-shipping agent can
     either stream events one at a time or flush a buffer periodically.
     Every event is run through the rule engine synchronously before the
-    response is returned — for an MVP this keeps the system simple and the
+    response is returned, for an MVP this keeps the system simple and the
     alert is guaranteed to exist by the time the caller gets a 201. At real
     production log volume this is the first thing you'd move to a queue
     (see README "Scaling notes").

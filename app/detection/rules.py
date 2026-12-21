@@ -1,5 +1,5 @@
 """
-Rule-based detection. Deliberately simple and explainable — every alert this
+Rule-based detection. Deliberately simple and explainable, every alert this
 layer produces can be traced to one plain-English condition. This is what
 runs on every single ingested event, before the heavier anomaly model.
 """
@@ -24,27 +24,22 @@ def check_brute_force(db: Session, event: models.Event) -> Optional[models.Alert
     window_start = datetime.now(timezone.utc) - timedelta(
         seconds=settings.brute_force_window_seconds
     )
-    # Cap the count at the threshold: the rule only needs to know whether
-    # the threshold was crossed, and counting every matching row gets
-    # slower exactly when an attack is flooding the table.
-    capped = (
-        db.query(models.Event.id)
+    recent_failures = (
+        db.query(func.count(models.Event.id))
         .filter(
             models.Event.event_type == "login_failed",
             models.Event.source_ip == event.source_ip,
             models.Event.received_at >= window_start,
         )
-        .limit(settings.brute_force_attempt_threshold)
-        .subquery()
+        .scalar()
     )
-    recent_failures = db.query(func.count()).select_from(capped).scalar()
 
     if recent_failures >= settings.brute_force_attempt_threshold:
         return models.Alert(
             rule_name="brute_force_login",
             severity=models.Severity.high,
             description=(
-                f"At least {recent_failures} failed login attempts from {event.source_ip} "
+                f"{recent_failures} failed login attempts from {event.source_ip} "
                 f"within {settings.brute_force_window_seconds}s"
             ),
             source_ip=event.source_ip,
@@ -64,25 +59,22 @@ def check_port_scan(db: Session, event: models.Event) -> Optional[models.Alert]:
     window_start = datetime.now(timezone.utc) - timedelta(
         seconds=settings.port_scan_window_seconds
     )
-    capped = (
-        db.query(models.Event.destination_port)
+    distinct_ports = (
+        db.query(func.count(func.distinct(models.Event.destination_port)))
         .filter(
             models.Event.event_type == "connection_attempt",
             models.Event.source_ip == event.source_ip,
             models.Event.received_at >= window_start,
         )
-        .distinct()
-        .limit(settings.port_scan_port_threshold)
-        .subquery()
+        .scalar()
     )
-    distinct_ports = db.query(func.count()).select_from(capped).scalar()
 
     if distinct_ports >= settings.port_scan_port_threshold:
         return models.Alert(
             rule_name="port_scan",
             severity=models.Severity.medium,
             description=(
-                f"{event.source_ip} touched at least {distinct_ports} distinct ports "
+                f"{event.source_ip} touched {distinct_ports} distinct ports "
                 f"within {settings.port_scan_window_seconds}s"
             ),
             source_ip=event.source_ip,
@@ -96,7 +88,7 @@ def check_privileged_process(db: Session, event: models.Event) -> Optional[model
     Flags process-start events that name a small set of tools commonly used
     for credential dumping / lateral movement (e.g. from an EDR-style feed
     like windows-security-monitor). Static list kept short and explicit on
-    purpose — this is a tripwire, not a full detection product.
+    purpose, this is a tripwire, not a full detection product.
     """
     watched_process_keywords = {"mimikatz", "psexec", "procdump", "netcat", "nc.exe"}
 
@@ -116,18 +108,15 @@ def check_privileged_process(db: Session, event: models.Event) -> Optional[model
     return None
 
 
-# Each rule only cares about one event type, so dispatch on it instead of
-# calling every rule for every event. Adding a rule stays a one-line change.
-RULES_BY_EVENT_TYPE = {
-    "login_failed": [check_brute_force],
-    "connection_attempt": [check_port_scan],
-    "process_start": [check_privileged_process],
-}
+# Every rule runs in order on every ingested event. Order doesn't matter here
+# since each rule is independent, but keeping them in one list makes adding
+# a new rule a one-line change instead of touching the router.
+ALL_RULES = [check_brute_force, check_port_scan, check_privileged_process]
 
 
 def run_rules(db: Session, event: models.Event) -> list[models.Alert]:
     triggered = []
-    for rule in RULES_BY_EVENT_TYPE.get(event.event_type, []):
+    for rule in ALL_RULES:
         alert = rule(db, event)
         if alert:
             triggered.append(alert)
