@@ -128,27 +128,6 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 CI runs the same suite with a coverage floor, so a change that drops
 critical-path coverage fails the build instead of slipping through.
 
-## Detection library
-
-Every alert carries a MITRE ATT&CK technique mapping for triage.
-
-| Rule | Signal | MITRE |
-|---|---|---|
-| `brute_force_login` | Repeated failed logins from one IP | T1110 Brute Force |
-| `credential_stuffing` | Many distinct usernames failing from one IP | T1110.004 Credential Stuffing |
-| `port_scan` | Many distinct destination ports from one IP | T1046 Network Service Discovery |
-| `suspicious_process` | Watched process names (mimikatz, psexec, ...) | T1059 Command and Scripting Interpreter |
-| `privilege_escalation` | Admin-group adds, sudo, escalation events | T1068 Exploitation for Privilege Escalation |
-| `data_exfiltration` | Large outbound bytes, single event or window sum | T1048 Exfiltration Over Alternative Protocol |
-| `impossible_travel` | Same user, two places, faster than a plane | T1078 Valid Accounts |
-| `beaconing` | Regular-interval connections to one destination | T1071 Application Layer Protocol |
-| `brute_force_then_success` | Correlation: failures then a success, same IP | T1110 Brute Force |
-| `recon_then_execution` | Correlation: scanning then suspicious process | T1046 Network Service Discovery |
-
-Thresholds are environment-configurable; see `.env.example`. Events may
-carry `destination_ip`, `bytes_out`, `country`, `latitude`, `longitude`,
-and `occurred_at` to feed the geo, volume, and timing rules.
-
 ## Ingestion
 
 - **JSON** (`POST /ingest`): one event or a batch list, capped by
@@ -162,17 +141,6 @@ and `occurred_at` to feed the geo, volume, and timing rules.
   is counted in the response `duplicates` field and skipped, so agent
   retries do not create duplicate events or alerts. Senders with genuinely
   repeated events should include a unique `raw_payload.event_id` per event.
-
-## Alert investigation and webhooks
-
-Alerts move through `new -> acknowledged -> investigating -> resolved /
-closed` via `PATCH /alerts/{id}` (status and assignee), with analyst notes
-at `POST /alerts/{id}/notes`. Acknowledging auto-assigns the alert to the
-analyst when no assignee is set.
-
-Set `WEBHOOK_URL` to receive new alerts as signed JSON POSTs
-(`X-Siem-Signature: sha256=<hmac>` when `WEBHOOK_SECRET` is set). Delivery
-is best-effort: a failing webhook is logged and never fails ingestion.
 
 ## Security
 
@@ -207,15 +175,11 @@ is best-effort: a failing webhook is logged and never fails ingestion.
 | `POST /auth/register` | none | Create a user (first user = admin) |
 | `POST /auth/login` | none | Get a JWT |
 | `POST /ingest` | API key header | Push one event or a batch; runs rule engine inline |
+| `POST /ingest/syslog` | API key header | Push RFC 5424 / RFC 3164 syslog lines as text/plain |
 | `GET /events` | JWT | Query/filter stored events |
 | `GET /alerts` | JWT | Query alerts, filter by resolved/severity |
 | `PATCH /alerts/{id}/resolve` | JWT | Mark an alert resolved |
 | `POST /alerts/scan-anomalies` | JWT (admin) | Run the IsolationForest batch scan |
-| `POST /ingest/syslog` | API key header | Push RFC 5424 / RFC 3164 syslog lines |
-| `GET /alerts/{id}` | JWT | One alert with status, assignee, MITRE mapping |
-| `PATCH /alerts/{id}` | JWT | Acknowledge, assign, investigate, resolve, close |
-| `POST /alerts/{id}/notes` | JWT | Add an investigation note |
-| `GET /alerts/{id}/notes` | JWT | List investigation notes |
 
 ## What's deliberately out of scope for this MVP
 
@@ -230,7 +194,7 @@ is best-effort: a failing webhook is logged and never fails ingestion.
   shared across replicas and there is no IP reputation feed. The rule
   engine stays intentionally simple and self-contained so it doesn't depend
   on external threat-intel services.
-- **Frontend dashboard.** This is a backend portfolio piece by design ,
+- **Frontend dashboard.** This is a backend portfolio piece by design,
   everything is inspectable through `/docs` (Swagger UI).
 
 ## Project layout
@@ -243,6 +207,7 @@ app/
   models.py             ORM models: User, Event, Alert
   schemas.py             Pydantic request/response models
   auth.py                JWT + API-key auth dependencies
+  ingestion.py           Syslog parsing, event fingerprint, dedup
   detection/
     rules.py             Real-time rule engine
     anomaly.py            Batch IsolationForest scan
@@ -253,6 +218,8 @@ scripts/
 tests/
   conftest.py             Test settings, client fixture, schema setup
   test_ingest.py          End-to-end auth + ingest + alert tests
+  test_ingestion.py       Syslog parsing and deduplication tests
+  test_detection.py       Detection library and correlation tests
   test_security.py        Auth failure, expired token, validation, rate
                           limits, headers, legacy hash migration
 ```
@@ -261,6 +228,5 @@ This backend also ingests live events from [windows-security-monitor](https://gi
 a Windows security monitoring tool with 8 parallel detectors (process, service,
 file, network, registry, USB, startup, login). A small reporter module
 (`siem_reporter.py`) forwards every alert it raises to this API's `/ingest`
-endpoint alongside its existing console/dashboard/Telegram/email outputs --
-so this isn't just tested against simulated traffic, it receives real
+endpoint alongside its existing console/dashboard/Telegram/email outputs, so this isn't just tested against simulated traffic, it receives real
 detections from a tool actively monitoring a live machine.
