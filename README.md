@@ -10,9 +10,18 @@ pipeline is structured.
 
 ## Demo
 
-Simulated attack traffic (brute-force login, port scan, suspicious process) gets
-caught by the rule engine in real time, and independently confirmed by a
-separate batch IsolationForest anomaly scan:
+Short terminal run: start the API, seed normal traffic plus a brute-force
+burst, a port scan, and a suspicious process, then read the alerts back.
+On this run that was 36 events and 8 rule-engine alerts:
+4 brute_force_login, 2 port_scan, 1 suspicious_process, and
+1 privilege_escalation.
+
+![Terminal demo](docs/demo.gif)
+
+The anomaly scan is statistical, not a verdict. On this small demo
+dataset it also flags a normal host, which is why its alerts are medium
+severity and meant for analyst review, while the rule engine carries the
+high-confidence detections.
 
 ![Anomaly scan result](docs/anomaly-scan-demo.png)
 
