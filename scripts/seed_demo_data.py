@@ -63,6 +63,12 @@ def main(base_url: str, api_key: str):
             send(client, api_key, normal_events[start:start + 60])
 
         print("Simulating brute-force login attack from", ATTACKER_IP, "...")
+        # Repeat alerts from the same source and rule are suppressed
+        # inside the suppression window, so only the first qualifying
+        # request reports an alert and later ones report zero. Sum
+        # across the whole scenario: printing only the final request
+        # would read as if detection had failed.
+        alerts_total = 0
         for i in range(8):
             result = send(client, api_key, {
                 "source": "auth-server",
@@ -71,9 +77,11 @@ def main(base_url: str, api_key: str):
                 "username": f"admin{i}",
                 "message": "invalid credentials",
             })
-        print("  -> alerts triggered on final request:", result["alerts_triggered"])
+            alerts_total += result["alerts_triggered"]
+        print("  -> alerts triggered (total for this scenario):", alerts_total)
 
         print("Simulating port scan from", SCANNER_IP, "...")
+        alerts_total = 0
         for port in [21, 22, 23, 25, 80, 110, 143, 443, 3306, 3389, 8080]:
             result = send(client, api_key, {
                 "source": "edge-firewall",
@@ -82,7 +90,8 @@ def main(base_url: str, api_key: str):
                 "destination_port": port,
                 "message": f"SYN to port {port}",
             })
-        print("  -> alerts triggered on final request:", result["alerts_triggered"])
+            alerts_total += result["alerts_triggered"]
+        print("  -> alerts triggered (total for this scenario):", alerts_total)
 
         print("Simulating suspicious process execution ...")
         result = send(client, api_key, {
@@ -92,7 +101,8 @@ def main(base_url: str, api_key: str):
             "username": "jdoe",
             "message": "cmd.exe spawned mimikatz.exe with args -privesc",
         })
-        print("  -> alerts triggered:", result["alerts_triggered"])
+        print("  -> alerts triggered (total for this scenario):",
+              result["alerts_triggered"])
 
         print("\nDone. Log in and check GET /alerts to see everything that fired.")
         print("Try the anomaly scan too: POST /alerts/scan-anomalies (admin token required).")
