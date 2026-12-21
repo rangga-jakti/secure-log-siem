@@ -52,6 +52,7 @@ class EventOut(BaseModel):
 
 class IngestResult(BaseModel):
     accepted: int
+    duplicates: int = 0
     alerts_triggered: int
     alert_ids: List[int] = []
 

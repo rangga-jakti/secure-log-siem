@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     # before it trusts its own scoring (cold-start problem).
     anomaly_min_events_for_scoring: int = 50
 
+    # Ingestion guards: identical events re-sent inside the dedup window are
+    # counted as duplicates instead of being stored and re-alerted.
+    ingest_dedup_window_seconds: int = 300
+    ingest_max_batch_size: int = 500
+
     @field_validator("secret_key")
     @classmethod
     def secret_key_must_be_strong(cls, value: str) -> str:

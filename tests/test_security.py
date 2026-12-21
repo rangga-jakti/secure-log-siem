@@ -169,6 +169,7 @@ def test_port_scan_rule_triggers_alert(client):
                 "event_type": "connection_attempt",
                 "source_ip": "198.51.100.99",
                 "destination_port": port,
+                "raw_payload": {"event_id": f"scan-{port}"},
             },
         )
     assert resp.status_code == 201

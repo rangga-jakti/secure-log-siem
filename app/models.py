@@ -47,6 +47,7 @@ class Event(Base):
     username = Column(String(128), nullable=True)                  # subject of the event, if applicable
     message = Column(Text, nullable=True)
     raw_payload = Column(Text, nullable=True)                      # original JSON, for forensics
+    fingerprint = Column(String(64), index=True, nullable=True)    # sha256 of canonical event, for dedup
     received_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
     alerts = relationship("Alert", back_populates="triggering_event")
