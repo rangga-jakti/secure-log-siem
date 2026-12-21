@@ -127,3 +127,63 @@ def test_alerts_carry_mitre_mapping(client):
     mapped = [a for a in alerts if a["mitre_technique_id"]]
     assert mapped
     assert all(a["mitre_technique_name"] for a in mapped)
+
+
+def test_repeated_alerts_are_suppressed_per_ip_and_rule(client):
+    """One brute-force burst is one incident: attempts past the threshold
+    must not stack identical alerts inside the suppression window."""
+    total_triggered = 0
+    for i in range(8):
+        result = send(
+            client,
+            event_type="login_failed",
+            source_ip="203.0.113.210",
+            username=f"admin{i}",
+            raw_payload={"event_id": f"suppress-{i}"},
+        )
+        total_triggered += result["alerts_triggered"]
+    assert total_triggered == 1
+
+
+
+def test_anomaly_scan_ignores_sources_below_min_events(monkeypatch):
+    """A one-event source has no behavior to score and must never be
+    flagged, while a clear attacker in the same population still is.
+    The feature table is stubbed so the population is exactly the one
+    under test, not whatever earlier tests left in the shared database."""
+    import pandas as pd
+
+    from app.detection import anomaly
+
+    rows = [
+        {
+            "source_ip": f"192.0.2.{100 + host}",
+            "event_count": 6,
+            "distinct_event_types": 1,
+            "distinct_ports": 1,
+            "failed_login_ratio": 0.0,
+        }
+        for host in range(12)
+    ]
+    rows.append({
+        "source_ip": "203.0.113.211",
+        "event_count": 8,
+        "distinct_event_types": 1,
+        "distinct_ports": 0,
+        "failed_login_ratio": 1.0,
+    })
+    rows.append({
+        "source_ip": "203.0.113.212",
+        "event_count": 1,
+        "distinct_event_types": 1,
+        "distinct_ports": 0,
+        "failed_login_ratio": 1.0,
+    })
+    monkeypatch.setattr(
+        anomaly, "build_feature_table",
+        lambda db, lookback_hours=24: pd.DataFrame(rows),
+    )
+
+    flagged = {a.source_ip for a in anomaly.scan_for_anomalies(db=None)}
+    assert "203.0.113.212" not in flagged
+    assert "203.0.113.211" in flagged
