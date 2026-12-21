@@ -27,6 +27,10 @@ def event_fingerprint(event_in: schemas.EventIn) -> str:
         "username": event_in.username,
         "message": event_in.message,
         "raw_payload": event_in.raw_payload,
+        "destination_ip": event_in.destination_ip,
+        "bytes_out": event_in.bytes_out,
+        "country": event_in.country,
+        "occurred_at": event_in.occurred_at.isoformat() if event_in.occurred_at else None,
     }
     blob = json.dumps(canonical, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()

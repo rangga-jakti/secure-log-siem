@@ -36,6 +36,12 @@ class EventIn(BaseModel):
     username: Optional[str] = Field(default=None, max_length=128)
     message: Optional[str] = None
     raw_payload: Optional[dict] = None
+    destination_ip: Optional[str] = Field(default=None, max_length=45)
+    bytes_out: Optional[int] = Field(default=None, ge=0)
+    country: Optional[str] = Field(default=None, min_length=2, max_length=2)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    occurred_at: Optional[datetime] = None
 
 
 class EventOut(BaseModel):
@@ -67,5 +73,7 @@ class AlertOut(BaseModel):
     description: str
     source_ip: Optional[str]
     resolved: bool
+    mitre_technique_id: Optional[str] = None
+    mitre_technique_name: Optional[str] = None
     created_at: datetime
     triggering_event_id: Optional[int]

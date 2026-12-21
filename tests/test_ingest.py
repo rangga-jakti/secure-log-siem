@@ -45,7 +45,7 @@ def test_ingest_single_event(client):
 
 def test_brute_force_rule_triggers_alert(client):
     # threshold is 5 within 60s by default: fire 5 failed logins from same IP
-    for _ in range(settings.brute_force_attempt_threshold):
+    for i in range(settings.brute_force_attempt_threshold):
         resp = client.post(
             "/ingest",
             headers={"x-api-key": settings.ingest_api_key},
@@ -54,6 +54,7 @@ def test_brute_force_rule_triggers_alert(client):
                 "event_type": "login_failed",
                 "source_ip": "203.0.113.9",
                 "username": "admin",
+                "raw_payload": {"event_id": f"brute-{i}"},
             },
         )
     assert resp.status_code == 201

@@ -45,6 +45,16 @@ class Settings(BaseSettings):
     ingest_dedup_window_seconds: int = 300
     ingest_max_batch_size: int = 500
 
+    # Detection library thresholds
+    credential_stuffing_user_threshold: int = 10
+    credential_stuffing_window_seconds: int = 300
+    exfiltration_bytes_threshold: int = 100_000_000
+    exfiltration_window_seconds: int = 3600
+    impossible_travel_speed_kmh: float = 900.0
+    beaconing_min_events: int = 8
+    beaconing_window_seconds: int = 3600
+    correlation_window_seconds: int = 1800
+
     @field_validator("secret_key")
     @classmethod
     def secret_key_must_be_strong(cls, value: str) -> str:

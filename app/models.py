@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     Column, Integer, String, DateTime, Float, ForeignKey, Text, Boolean, Enum,
+    BigInteger,
     Index,
 )
 from sqlalchemy.orm import relationship
@@ -48,6 +49,12 @@ class Event(Base):
     message = Column(Text, nullable=True)
     raw_payload = Column(Text, nullable=True)                      # original JSON, for forensics
     fingerprint = Column(String(64), index=True, nullable=True)    # sha256 of canonical event, for dedup
+    destination_ip = Column(String(45), index=True, nullable=True)
+    bytes_out = Column(BigInteger, nullable=True)
+    country = Column(String(2), nullable=True)                     # ISO country code, if known
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+    occurred_at = Column(DateTime(timezone=True), nullable=True)    # sender clock, if provided
     received_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
     alerts = relationship("Alert", back_populates="triggering_event")
@@ -82,4 +89,6 @@ class Alert(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
     triggering_event_id = Column(Integer, ForeignKey("events.id"), nullable=True)
+    mitre_technique_id = Column(String(16), nullable=True)         # e.g. "T1110"
+    mitre_technique_name = Column(String(128), nullable=True)      # e.g. "Brute Force"
     triggering_event = relationship("Event", back_populates="alerts")
