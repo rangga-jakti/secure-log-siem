@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
 
+from app.detection.params import ANOMALY_CONTAMINATION
+
 FEATURES = [
     "event_count",
     "distinct_event_types",
@@ -57,8 +59,11 @@ def evaluate(seed: int = 42) -> dict:
     split = int(len(df) * 0.7)
     train, test = df.iloc[:split], df.iloc[split:]
 
-    # contamination matches the expected outlier share in this dataset
-    model = IsolationForest(n_estimators=100, contamination=0.1, random_state=42)
+    # Same contamination the live detector ships with (params.py), so this
+    # table measures the detector that actually runs, not a tuned variant.
+    model = IsolationForest(
+        n_estimators=100, contamination=ANOMALY_CONTAMINATION, random_state=42
+    )
     model.fit(train[FEATURES].values)
     predicted = (model.predict(test[FEATURES].values) == -1).astype(int)
 

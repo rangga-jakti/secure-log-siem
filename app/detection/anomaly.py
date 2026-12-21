@@ -75,6 +75,12 @@ def scan_for_anomalies(db: Session, lookback_hours: int = 24) -> list[models.Ale
     """
     df = build_feature_table(db, lookback_hours=lookback_hours)
 
+    # Per-source floor: a source with one or two events has no behavior
+    # pattern to score, and including it only adds noise outliers. Sources
+    # below the floor are excluded from both fitting and flagging.
+    if not df.empty:
+        df = df[df["event_count"] >= settings.anomaly_min_events_for_scoring]
+
     if len(df) < 5:
         # Not enough distinct sources to establish a meaningful population.
         return []
@@ -84,7 +90,7 @@ def scan_for_anomalies(db: Session, lookback_hours: int = 24) -> list[models.Ale
 
     model = IsolationForest(
         n_estimators=100,
-        contamination="auto",
+        contamination=settings.anomaly_contamination,
         random_state=42,
     )
     df["anomaly_score"] = model.fit_predict(X)  # -1 = outlier, 1 = normal

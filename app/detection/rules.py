@@ -409,6 +409,26 @@ RULES_BY_EVENT_TYPE = {
 }
 
 
+def _recently_alerted(db: Session, rule_name: str, source_ip) -> bool:
+    """True if this rule already fired for this source IP inside the
+    suppression window. Threshold rules stay true for every event past
+    the threshold, so without this check one burst produces a stack of
+    identical alerts and trains the operator to ignore the queue."""
+    if not source_ip:
+        return False
+    window_start = _window(settings.alert_suppression_window_seconds)
+    return (
+        db.query(models.Alert.id)
+        .filter(
+            models.Alert.rule_name == rule_name,
+            models.Alert.source_ip == source_ip,
+            models.Alert.created_at >= window_start,
+        )
+        .first()
+        is not None
+    )
+
+
 def run_rules(db: Session, event: models.Event) -> list[models.Alert]:
     triggered = []
     for rule in RULES_BY_EVENT_TYPE.get(event.event_type, []):
@@ -426,4 +446,17 @@ def run_rules(db: Session, event: models.Event) -> list[models.Alert]:
             alert.mitre_technique_id, alert.mitre_technique_name = MITRE[
                 alert.rule_name
             ]
-    return triggered
+    # One incident, one alert per rule per source IP per suppression
+    # window. The first alert carries the signal; repeats inside the
+    # window are held back instead of flooding the queue.
+    kept = []
+    seen = set()
+    for alert in triggered:
+        key = (alert.rule_name, alert.source_ip)
+        if key in seen:
+            continue
+        seen.add(key)
+        if _recently_alerted(db, alert.rule_name, alert.source_ip):
+            continue
+        kept.append(alert)
+    return kept
