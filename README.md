@@ -128,6 +128,20 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 CI runs the same suite with a coverage floor, so a change that drops
 critical-path coverage fails the build instead of slipping through.
 
+## Ingestion
+
+- **JSON** (`POST /ingest`): one event or a batch list, capped by
+  `INGEST_MAX_BATCH_SIZE`.
+- **Syslog** (`POST /ingest/syslog`): RFC 5424 and RFC 3164 lines as
+  `text/plain`. Recognized auth messages become typed events
+  (`login_failed`, `login_success`, `privilege_escalation`); unparseable
+  lines are rejected with the line number instead of silently dropped.
+- **Deduplication:** every event is fingerprinted (SHA-256 of its canonical
+  fields). An identical event re-sent inside `INGEST_DEDUP_WINDOW_SECONDS`
+  is counted in the response `duplicates` field and skipped, so agent
+  retries do not create duplicate events or alerts. Senders with genuinely
+  repeated events should include a unique `raw_payload.event_id` per event.
+
 ## Detection library
 
 Every alert carries a MITRE ATT&CK technique mapping for triage.
@@ -149,20 +163,6 @@ Thresholds are environment-configurable; see `.env.example`. Events may
 carry `destination_ip`, `bytes_out`, `country`, `latitude`, `longitude`,
 and `occurred_at` to feed the geo, volume, and timing rules.
 
-## Ingestion
-
-- **JSON** (`POST /ingest`): one event or a batch list, capped by
-  `INGEST_MAX_BATCH_SIZE`.
-- **Syslog** (`POST /ingest/syslog`): RFC 5424 and RFC 3164 lines as
-  `text/plain`. Recognized auth messages become typed events
-  (`login_failed`, `login_success`, `privilege_escalation`); unparseable
-  lines are rejected with the line number instead of silently dropped.
-- **Deduplication:** every event is fingerprinted (SHA-256 of its canonical
-  fields). An identical event re-sent inside `INGEST_DEDUP_WINDOW_SECONDS`
-  is counted in the response `duplicates` field and skipped, so agent
-  retries do not create duplicate events or alerts. Senders with genuinely
-  repeated events should include a unique `raw_payload.event_id` per event.
-
 ## Alert investigation and webhooks
 
 Alerts move through `new -> acknowledged -> investigating -> resolved /
@@ -173,6 +173,25 @@ analyst when no assignee is set.
 Set `WEBHOOK_URL` to receive new alerts as signed JSON POSTs
 (`X-Siem-Signature: sha256=<hmac>` when `WEBHOOK_SECRET` is set). Delivery
 is best-effort: a failing webhook is logged and never fails ingestion.
+
+## Anomaly evaluation
+
+Measured with `python scripts/evaluate_anomaly.py` on a seeded synthetic
+dataset (440 labeled sources, 308 train / 132 test, 12 attackers in test).
+Synthetic means this validates the pipeline, not real-world detection
+rates, and the table says so plainly:
+
+| Model | Precision | Recall | False positive rate |
+|---|---|---|---|
+| IsolationForest | 0.857 | 1.000 | 0.017 |
+| Rule baseline (distinct ports >= 20) | 1.000 | 1.000 | 0.000 |
+
+The rule baseline wins on this dataset because attacker port counts are
+separable by construction. The anomaly layer earns its keep on behavior
+no single threshold describes; it does not replace the rules.
+
+A full walkthrough from a clean clone is in [docs/demo.md](docs/demo.md),
+with sample payloads in `examples/`.
 
 ## Security
 
@@ -207,15 +226,11 @@ is best-effort: a failing webhook is logged and never fails ingestion.
 | `POST /auth/register` | none | Create a user (first user = admin) |
 | `POST /auth/login` | none | Get a JWT |
 | `POST /ingest` | API key header | Push one event or a batch; runs rule engine inline |
+| `POST /ingest/syslog` | API key header | Push RFC 5424 / RFC 3164 syslog lines as text/plain |
 | `GET /events` | JWT | Query/filter stored events |
 | `GET /alerts` | JWT | Query alerts, filter by resolved/severity |
 | `PATCH /alerts/{id}/resolve` | JWT | Mark an alert resolved |
 | `POST /alerts/scan-anomalies` | JWT (admin) | Run the IsolationForest batch scan |
-| `POST /ingest/syslog` | API key header | Push RFC 5424 / RFC 3164 syslog lines |
-| `GET /alerts/{id}` | JWT | One alert with status, assignee, MITRE mapping |
-| `PATCH /alerts/{id}` | JWT | Acknowledge, assign, investigate, resolve, close |
-| `POST /alerts/{id}/notes` | JWT | Add an investigation note |
-| `GET /alerts/{id}/notes` | JWT | List investigation notes |
 
 ## What's deliberately out of scope for this MVP
 
@@ -244,7 +259,6 @@ app/
   schemas.py             Pydantic request/response models
   auth.py                JWT + API-key auth dependencies
   ingestion.py           Syslog parsing, event fingerprint, dedup
-  webhooks.py            Signed alert webhook delivery
   detection/
     rules.py             Real-time rule engine
     anomaly.py            Batch IsolationForest scan
@@ -257,7 +271,6 @@ tests/
   test_ingest.py          End-to-end auth + ingest + alert tests
   test_ingestion.py       Syslog parsing and deduplication tests
   test_detection.py       Detection library and correlation tests
-  test_investigation.py   Alert workflow and webhook tests
   test_security.py        Auth failure, expired token, validation, rate
                           limits, headers, legacy hash migration
 ```

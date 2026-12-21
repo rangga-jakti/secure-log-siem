@@ -1,0 +1,6 @@
+[
+  {"source": "web-01", "event_type": "login_success", "source_ip": "192.0.2.10", "username": "alice", "country": "ID", "raw_payload": {"event_id": "demo-1"}},
+  {"source": "web-01", "event_type": "login_failed", "source_ip": "203.0.113.9", "username": "admin", "raw_payload": {"event_id": "demo-2"}},
+  {"source": "edge-firewall", "event_type": "connection_attempt", "source_ip": "198.51.100.23", "destination_port": 22, "raw_payload": {"event_id": "demo-3"}},
+  {"source": "workstation-07", "event_type": "process_start", "source_ip": "192.0.2.44", "message": "cmd.exe spawned mimikatz.exe", "raw_payload": {"event_id": "demo-4"}}
+]
