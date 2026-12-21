@@ -3,6 +3,7 @@ Central configuration. Values are pulled from environment variables / .env,
 so nothing sensitive is hardcoded and the same codebase works in dev,
 docker-compose, and a real deployment just by swapping env vars.
 """
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,13 +14,21 @@ class Settings(BaseSettings):
     # Point DATABASE_URL at postgres in docker-compose / production.
     database_url: str = "sqlite:///./siem.db"
 
-    secret_key: str = "change-me-in-production-this-is-not-secure"
+    # Required: set SECRET_KEY in the environment or .env (see .env.example).
+    # There is deliberately no default, so the app refuses to start with a
+    # known signing key.
+    secret_key: str
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
 
     # Shared-secret key required on the /ingest endpoint. Separate from user JWT
     # auth because log-shipping agents are machines, not humans with passwords.
-    ingest_api_key: str = "dev-ingest-key-change-me"
+    # Required: set INGEST_API_KEY in the environment or .env.
+    ingest_api_key: str
+
+    # Per-client-IP fixed-window rate limits.
+    login_rate_limit_per_minute: int = 10
+    ingest_rate_limit_per_minute: int = 120
 
     # Rule engine thresholds
     brute_force_attempt_threshold: int = 5
@@ -30,6 +39,24 @@ class Settings(BaseSettings):
     # Anomaly detector needs a minimum number of historical events per source
     # before it trusts its own scoring (cold-start problem).
     anomaly_min_events_for_scoring: int = 50
+
+    @field_validator("secret_key")
+    @classmethod
+    def secret_key_must_be_strong(cls, value: str) -> str:
+        if len(value) < 32 or "replace-with" in value or "change-me" in value:
+            raise ValueError(
+                "SECRET_KEY must be set to a random string of at least 32 characters"
+            )
+        return value
+
+    @field_validator("ingest_api_key")
+    @classmethod
+    def ingest_api_key_must_be_set(cls, value: str) -> str:
+        if len(value) < 16 or "replace-with" in value or "change-me" in value:
+            raise ValueError(
+                "INGEST_API_KEY must be set to a random string of at least 16 characters"
+            )
+        return value
 
 
 settings = Settings()

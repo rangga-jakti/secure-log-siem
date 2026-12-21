@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas, auth
 from app.database import get_db
 from app.detection.rules import run_rules
+from app.rate_limit import rate_limit_ingest
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -15,6 +16,7 @@ def ingest_events(
     payload: Union[schemas.EventIn, List[schemas.EventIn]],
     db: Session = Depends(get_db),
     _: None = Depends(auth.verify_ingest_key),
+    _rate: None = Depends(rate_limit_ingest),
 ):
     """
     Accepts a single event or a batch (list) so a log-shipping agent can

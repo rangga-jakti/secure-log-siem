@@ -67,8 +67,8 @@ being able to explain in an interview.
 
 - **FastAPI** + Pydantic v2 for the API and validation
 - **SQLAlchemy 2.0** ORM, SQLite for local dev / Postgres for docker-compose
-- **python-jose** + **passlib/bcrypt** for JWT auth (users) and a separate
-  API-key header (machine agents) — different auth models for different
+- **PyJWT** + **bcrypt** for JWT auth (users) and a separate
+  API-key header (machine agents): different auth models for different
   callers, not one-size-fits-all
 - **scikit-learn** (IsolationForest) + **pandas** for the anomaly scan
 - **pytest** + FastAPI's `TestClient` for tests
@@ -80,16 +80,27 @@ being able to explain in an interview.
 ```bash
 python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env   # then fill in SECRET_KEY and INGEST_API_KEY
+alembic upgrade head
 uvicorn app.main:app --reload
 ```
+
+The app refuses to start until `SECRET_KEY` (32+ random characters) and
+`INGEST_API_KEY` (16+ random characters) are set. There are no default
+secrets anywhere in the repo.
 
 API docs: http://localhost:8000/docs
 
 ### Option B — docker-compose, Postgres, closer to production
 
 ```bash
-docker-compose up --build
+cp .env.example .env   # fill in SECRET_KEY, INGEST_API_KEY, POSTGRES_PASSWORD
+docker compose up --build
 ```
+
+Compose also refuses to start while any of those three values is unset or
+empty, and the Postgres password has no default. Use a URL-safe
+`POSTGRES_PASSWORD` (letters, digits, `-`, `_`).
 
 ### Try it end-to-end
 
@@ -111,8 +122,37 @@ curl -X POST localhost:8000/alerts/scan-anomalies -H "Authorization: Bearer <tok
 ### Tests
 
 ```bash
-pytest tests/ -v
+pytest tests/ -v --cov=app --cov-report=term-missing
 ```
+
+CI runs the same suite with a coverage floor, so a change that drops
+critical-path coverage fails the build instead of slipping through.
+
+## Security
+
+- **No default secrets.** `SECRET_KEY`, `INGEST_API_KEY`, and (for
+  docker-compose) `POSTGRES_PASSWORD` must be set in `.env`; the app and
+  Compose both refuse to start without them. `.env.example` lists every
+  variable with empty values.
+- **Passwords** are hashed with bcrypt. Passwords are pre-hashed with
+  SHA-256 so long passwords are not silently truncated at bcrypt's 72-byte
+  limit. Hashes created by the older passlib-based code still verify and
+  are transparently upgraded on the next successful login.
+- **Rate limiting:** `/auth/login` and `/ingest` are limited per client IP
+  (defaults: 10 and 120 requests per minute, configurable in `.env`).
+  The limiter is in-memory and per-process, which fits a single-instance
+  deployment; it is not shared across replicas.
+- **Security headers** (`X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy`, `Permissions-Policy`, and HSTS on HTTPS) are set on
+  every response.
+- **Ingest API key** is compared in constant time.
+- **Tests** cover auth success and failure, expired tokens, valid and
+  invalid event ingestion, rule-triggered alerts, rate limits, headers,
+  and legacy hash migration. CI enforces a coverage floor.
+- **Rule-engine queries** stop counting at their alert threshold and use a
+  composite index on `(event_type, source_ip, received_at,
+  destination_port)`, so detection stays fast while an attack is flooding
+  the events table.
 
 ## API surface
 
@@ -134,12 +174,11 @@ pytest tests/ -v
   volume, the first change would be to push raw events onto a queue
   (Redis Streams / Kafka) and have a worker run detection, so ingest
   latency doesn't depend on detection latency.
-- **Migrations.** Uses `Base.metadata.create_all()` on startup instead of
-  Alembic. Fine for a portfolio project; a real deployment needs versioned
-  migrations the moment the schema changes after data exists.
-- **Distributed rate limiting / IP reputation feeds.** The rule engine is
-  intentionally simple and self-contained so it doesn't depend on external
-  threat-intel services.
+- **Distributed rate limiting / IP reputation feeds.** Login and ingest
+  have a per-process, per-IP rate limit (see Security below), but it is not
+  shared across replicas and there is no IP reputation feed. The rule
+  engine stays intentionally simple and self-contained so it doesn't depend
+  on external threat-intel services.
 - **Frontend dashboard.** This is a backend portfolio piece by design —
   everything is inspectable through `/docs` (Swagger UI).
 
@@ -161,7 +200,10 @@ app/
 scripts/
   seed_demo_data.py       Simulates an attack against a running instance
 tests/
+  conftest.py             Test settings, client fixture, schema setup
   test_ingest.py          End-to-end auth + ingest + alert tests
+  test_security.py        Auth failure, expired token, validation, rate
+                          limits, headers, legacy hash migration
 ```
 ## Real-world integration
 This backend also ingests live events from [windows-security-monitor](https://github.com/rangga-jakti/windows-security-monitor),

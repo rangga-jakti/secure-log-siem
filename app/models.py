@@ -2,7 +2,8 @@ import enum
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Column, Integer, String, DateTime, Float, ForeignKey, Text, Boolean, Enum
+    Column, Integer, String, DateTime, Float, ForeignKey, Text, Boolean, Enum,
+    Index,
 )
 from sqlalchemy.orm import relationship
 
@@ -49,6 +50,19 @@ class Event(Base):
     received_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
     alerts = relationship("Alert", back_populates="triggering_event")
+
+    # The rule engine always filters by event type + source IP + time
+    # window; one composite index serves both the brute-force count and
+    # the port-scan distinct-port check.
+    __table_args__ = (
+        Index(
+            "ix_events_type_ip_received_port",
+            "event_type",
+            "source_ip",
+            "received_at",
+            "destination_port",
+        ),
+    )
 
 
 class Alert(Base):

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app import models, schemas, auth
 from app.database import get_db
+from app.rate_limit import rate_limit_login
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -30,14 +31,23 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
     return user
 
 
-@router.post("/login", response_model=schemas.Token)
+@router.post("/login", response_model=schemas.Token, dependencies=[Depends(rate_limit_login)])
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.query(models.User).filter(models.User.username == form_data.username).first()
-    if not user or not auth.verify_password(form_data.password, user.hashed_password):
+    password_ok, needs_rehash = (
+        auth.verify_password_with_upgrade(form_data.password, user.hashed_password)
+        if user
+        else (False, False)
+    )
+    if not user or not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if needs_rehash:
+        # Transparent migration from legacy passlib/bcrypt hashes.
+        user.hashed_password = auth.hash_password(form_data.password)
+        db.commit()
     token = auth.create_access_token(subject=user.username)
     return schemas.Token(access_token=token)
