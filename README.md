@@ -19,16 +19,16 @@ separate batch IsolationForest anomaly scan:
 ## Dashboard
 
 A companion Next.js console for browsing events/alerts visually instead of
-through Swagger — see [siem-dashboard](https://github.com/rangga-jakti/siem-dashboard).
+through Swagger, see [siem-dashboard](https://github.com/rangga-jakti/siem-dashboard).
 
 ## Why this exists
 
 Most backend portfolio projects are CRUD apps with auth bolted on. This one
 is built around an actual security problem: given a stream of events from
 things like auth servers, firewalls, and endpoint agents, decide which ones
-matter. It combines three things in one codebase — a production-shaped
+matter. It combines three things in one codebase, a production-shaped
 FastAPI backend, a rule-based detection engine, and a scikit-learn anomaly
-model — instead of demoing them separately.
+model, instead of demoing them separately.
 
 ## Architecture
 
@@ -55,7 +55,7 @@ model — instead of demoing them separately.
   every alert is traceable to one plain-English condition.
 - **Anomaly model** (`app/detection/anomaly.py`) runs as a batch scan, not
   per-event. An IsolationForest score is only meaningful *relative to a
-  population* of other sources' behavior in the same window — there's no
+  population* of other sources' behavior in the same window, there's no
   such thing as "this one event is 0.6 anomalous" in isolation. So it's
   exposed as an on-demand/admin endpoint (and in production would also run
   on a schedule), not wired into the ingest path.
@@ -75,7 +75,7 @@ being able to explain in an interview.
 
 ## Running it
 
-### Option A — local, sqlite, fastest path
+### Option A, local, sqlite, fastest path
 
 ```bash
 python -m venv venv && source venv/bin/activate
@@ -91,7 +91,7 @@ secrets anywhere in the repo.
 
 API docs: http://localhost:8000/docs
 
-### Option B — docker-compose, Postgres, closer to production
+### Option B, docker-compose, Postgres, closer to production
 
 ```bash
 cp .env.example .env   # fill in SECRET_KEY, INGEST_API_KEY, POSTGRES_PASSWORD
@@ -128,20 +128,6 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 CI runs the same suite with a coverage floor, so a change that drops
 critical-path coverage fails the build instead of slipping through.
 
-## Ingestion
-
-- **JSON** (`POST /ingest`): one event or a batch list, capped by
-  `INGEST_MAX_BATCH_SIZE`.
-- **Syslog** (`POST /ingest/syslog`): RFC 5424 and RFC 3164 lines as
-  `text/plain`. Recognized auth messages become typed events
-  (`login_failed`, `login_success`, `privilege_escalation`); unparseable
-  lines are rejected with the line number instead of silently dropped.
-- **Deduplication:** every event is fingerprinted (SHA-256 of its canonical
-  fields). An identical event re-sent inside `INGEST_DEDUP_WINDOW_SECONDS`
-  is counted in the response `duplicates` field and skipped, so agent
-  retries do not create duplicate events or alerts. Senders with genuinely
-  repeated events should include a unique `raw_payload.event_id` per event.
-
 ## Security
 
 - **No default secrets.** `SECRET_KEY`, `INGEST_API_KEY`, and (for
@@ -174,8 +160,7 @@ critical-path coverage fails the build instead of slipping through.
 |---|---|---|
 | `POST /auth/register` | none | Create a user (first user = admin) |
 | `POST /auth/login` | none | Get a JWT |
-| `POST /ingest` | API key header | Push one JSON event or a batch; runs rule engine inline |
-| `POST /ingest/syslog` | API key header | Push RFC 5424 / RFC 3164 syslog lines as text/plain |
+| `POST /ingest` | API key header | Push one event or a batch; runs rule engine inline |
 | `GET /events` | JWT | Query/filter stored events |
 | `GET /alerts` | JWT | Query alerts, filter by resolved/severity |
 | `PATCH /alerts/{id}/resolve` | JWT | Mark an alert resolved |
@@ -194,7 +179,7 @@ critical-path coverage fails the build instead of slipping through.
   shared across replicas and there is no IP reputation feed. The rule
   engine stays intentionally simple and self-contained so it doesn't depend
   on external threat-intel services.
-- **Frontend dashboard.** This is a backend portfolio piece by design —
+- **Frontend dashboard.** This is a backend portfolio piece by design ,
   everything is inspectable through `/docs` (Swagger UI).
 
 ## Project layout

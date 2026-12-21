@@ -1,26 +1,64 @@
+import base64
+import hashlib
+import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import Depends, HTTPException, status, Header
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
-from passlib.context import CryptContext
+import bcrypt
+import jwt
+from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
 from app import models
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
 
+def _prehash(password: str) -> bytes:
+    """SHA-256 + base64 keeps passwords within bcrypt's 72-byte input limit."""
+    digest = hashlib.sha256(password.encode("utf-8")).digest()
+    return base64.b64encode(digest)
+
+
 def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+    return bcrypt.hashpw(_prehash(password), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    ok, _needs_rehash = verify_password_with_upgrade(plain, hashed)
+    return ok
+
+
+def verify_password_with_upgrade(plain: str, hashed: str) -> tuple[bool, bool]:
+    """
+    Verify a password, returning (ok, needs_rehash).
+
+    Hashes created before the passlib removal are plain bcrypt hashes of the
+    raw password (passlib's bcrypt scheme). Those still verify here through
+    the legacy branch, and needs_rehash tells the caller to store a fresh
+    hash so accounts migrate transparently on their next successful login.
+    """
+    try:
+        encoded = hashed.encode("utf-8")
+    except AttributeError:
+        return False, False
+    try:
+        if bcrypt.checkpw(_prehash(plain), encoded):
+            return True, False
+    except (ValueError, TypeError):
+        return False, False
+    # Legacy passlib/bcrypt hash of the raw password. bcrypt only ever used
+    # the first 72 bytes, so match that for old hashes.
+    try:
+        if bcrypt.checkpw(plain.encode("utf-8")[:72], encoded):
+            return True, True
+    except (ValueError, TypeError):
+        return False, False
+    return False, False
 
 
 def create_access_token(subject: str, expires_minutes: Optional[int] = None) -> str:
@@ -44,7 +82,7 @@ def get_current_user(
         username: str = payload.get("sub")
         if username is None:
             raise credentials_exception
-    except JWTError:
+    except PyJWTError:
         raise credentials_exception
 
     user = db.query(models.User).filter(models.User.username == username).first()
@@ -61,9 +99,9 @@ def require_admin(user: models.User = Depends(get_current_user)) -> models.User:
 
 def verify_ingest_key(x_api_key: str = Header(...)) -> None:
     """
-    Log-shipping agents authenticate with a static header, not a JWT, they're
-    machines with no login flow. Constant-time-ish comparison isn't critical
-    here since this isn't a password, but we keep it simple and explicit.
+    Log-shipping agents authenticate with a static header, not a JWT: they're
+    machines with no login flow. Compared in constant time so the key cannot
+    be guessed byte by byte from response timing.
     """
-    if x_api_key != settings.ingest_api_key:
+    if not hmac.compare_digest(x_api_key, settings.ingest_api_key):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")

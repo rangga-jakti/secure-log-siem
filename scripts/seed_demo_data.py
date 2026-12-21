@@ -1,6 +1,6 @@
 """
-Simulates realistic traffic — normal background noise PLUS a brute-force
-burst, a port scan, and a suspicious-process event — against a running
+Simulates realistic traffic, normal background noise PLUS a brute-force
+burst, a port scan, and a suspicious-process event, against a running
 instance of the API. This is what a reviewer / HR person runs to see the
 whole system light up with alerts in under a minute.
 
@@ -12,7 +12,6 @@ import os
 import sys
 import random
 import time
-import uuid
 
 import httpx
 
@@ -22,9 +21,6 @@ SCANNER_IP = "198.51.100.23"
 
 
 def send(client: httpx.Client, api_key: str, event: dict):
-    # A unique event_id per send keeps genuinely repeated events (five
-    # failed logins) distinct from agent retries, which dedup would drop.
-    event = {**event, "raw_payload": {"event_id": uuid.uuid4().hex}}
     resp = client.post("/ingest", headers={"x-api-key": api_key}, json=event)
     resp.raise_for_status()
     return resp.json()
