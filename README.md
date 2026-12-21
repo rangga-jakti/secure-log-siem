@@ -128,10 +128,12 @@ empty, and the Postgres password has no default. Use a URL-safe
 # and suspicious-process event, then trigger alerts:
 python scripts/seed_demo_data.py
 
-# Register a user (first user registered becomes admin), get a token, and browse:
+# Register a user (first user registered becomes admin, see Security),
+# get a token, and browse. DemoPass-2026-local is a local demo password
+# only, never reuse it anywhere real:
 curl -X POST localhost:8000/auth/register -H "Content-Type: application/json" \
-  -d '{"username":"me","password":"password123"}'
-curl -X POST localhost:8000/auth/login -d "username=me&password=password123"
+  -d '{"username":"me","password":"DemoPass-2026-local"}'
+curl -X POST localhost:8000/auth/login -d "username=me&password=DemoPass-2026-local"
 curl localhost:8000/alerts -H "Authorization: Bearer <token>"
 
 # Run the batch anomaly scan (admin token required):
@@ -233,6 +235,13 @@ with sample payloads in `examples/`.
   `Referrer-Policy`, `Permissions-Policy`, and HSTS on HTTPS) are set on
   every response.
 - **Ingest API key** is compared in constant time.
+- **Admin bootstrap.** While the users table is completely empty, the
+  first registered user becomes admin (`is_admin: true`), so a fresh
+  install has an account that can run admin-only endpoints without
+  hand-editing the database. It can never apply again once any user
+  exists. In production, create that first admin through a controlled
+  path, then set `BOOTSTRAP_FIRST_USER_ADMIN=false` and close public
+  registration.
 - **Tests** cover auth success and failure, expired tokens, valid and
   invalid event ingestion, rule-triggered alerts, rate limits, headers,
   and legacy hash migration. CI enforces a coverage floor.
@@ -245,7 +254,7 @@ with sample payloads in `examples/`.
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
-| `POST /auth/register` | none | Create a user (first user = admin) |
+| `POST /auth/register` | none | Create a user (first user = admin while no users exist, see Security) |
 | `POST /auth/login` | none | Get a JWT |
 | `POST /ingest` | API key header | Push one event or a batch; runs rule engine inline |
 | `POST /ingest/syslog` | API key header | Push RFC 5424 / RFC 3164 syslog lines as text/plain |
