@@ -6,6 +6,8 @@ docker-compose, and a real deployment just by swapping env vars.
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.detection.params import ANOMALY_CONTAMINATION
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -36,9 +38,24 @@ class Settings(BaseSettings):
     port_scan_port_threshold: int = 10
     port_scan_window_seconds: int = 30
 
-    # Anomaly detector needs a minimum number of historical events per source
-    # before it trusts its own scoring (cold-start problem).
-    anomaly_min_events_for_scoring: int = 50
+    # Anomaly detector only scores a source once it has at least this many
+    # events in the lookback window. Below that there is no behavior to
+    # judge, and a one-event source would be flagged on noise alone. The
+    # value is deliberately small: it is a per-source floor, not a total,
+    # so anything like 50 would exclude every source in a small deployment
+    # and the scan would silently return nothing.
+    anomaly_min_events_for_scoring: int = 3
+
+    # Expected share of outlier sources, shared with the offline evaluation
+    # (see app/detection/params.py) so the measured precision/recall table
+    # describes the detector that actually runs.
+    anomaly_contamination: float = ANOMALY_CONTAMINATION
+
+    # Alert suppression: once a rule fires for a source IP, repeats of the
+    # same rule for the same IP inside this window are held back. One
+    # brute-force burst is one incident, not one alert per attempt past
+    # the threshold. This is the standard guard against alert fatigue.
+    alert_suppression_window_seconds: int = 300
 
     # Ingestion guards: identical events re-sent inside the dedup window are
     # counted as duplicates instead of being stored and re-alerted.
