@@ -15,7 +15,12 @@ import time
 
 import httpx
 
-NORMAL_IPS = ["192.168.1.10", "192.168.1.14", "192.168.1.22"]
+# A realistic background population: two dozen normal hosts. With only a
+# handful of normal sources the anomaly scan has no meaningful baseline
+# and flags ordinary hosts as outliers, which is exactly the false
+# positive this seed used to produce.
+NORMAL_IPS = [f"192.168.1.{host}" for host in range(10, 34)]
+NORMAL_USERNAMES = ["alice", "bob", "carol", "dave", "erin", "svc_account"]
 ATTACKER_IP = "203.0.113.55"
 SCANNER_IP = "198.51.100.23"
 
@@ -27,21 +32,35 @@ def send(client: httpx.Client, api_key: str, event: dict):
 
 
 def main(base_url: str, api_key: str):
+    # Seeded so the demo produces the same traffic, and the same alerts,
+    # on every run. A demo whose numbers change between runs is not proof
+    # of anything.
+    random.seed(42)
     with httpx.Client(base_url=base_url, timeout=10) as client:
         print(f"Checking API health at {base_url} ...")
         client.get("/health").raise_for_status()
 
         print("Sending normal background traffic ...")
-        for _ in range(15):
-            ip = random.choice(NORMAL_IPS)
-            send(client, api_key, {
+        # Batched like a real log shipper would send it, which also keeps
+        # the seed comfortably under the per-minute ingest rate limit.
+        normal_events = [
+            {
                 "source": "host-normal",
-                "event_type": random.choice(["login_success", "file_access", "connection_attempt"]),
-                "source_ip": ip,
+                "event_type": random.choice(
+                    ["login_success", "file_access", "connection_attempt"]
+                ),
+                "source_ip": random.choice(NORMAL_IPS),
                 "destination_port": random.choice([443, 80, 22]),
-                "username": "svc_account",
+                "username": random.choice(NORMAL_USERNAMES),
                 "message": "routine activity",
-            })
+                # Unique agent event id, so genuinely repeated routine
+                # events are not swallowed by ingest deduplication.
+                "raw_payload": {"event_id": f"seed-normal-{i}"},
+            }
+            for i in range(240)
+        ]
+        for start in range(0, len(normal_events), 60):
+            send(client, api_key, normal_events[start:start + 60])
 
         print("Simulating brute-force login attack from", ATTACKER_IP, "...")
         for i in range(8):
