@@ -80,6 +80,11 @@ class Settings(BaseSettings):
     beaconing_min_events: int = 8
     beaconing_window_seconds: int = 3600
     correlation_window_seconds: int = 1800
+    dns_tunneling_label_length: int = 50
+    dns_tunneling_query_threshold: int = 20
+    dns_tunneling_window_seconds: int = 300
+    mass_file_change_threshold: int = 30
+    mass_file_change_window_seconds: int = 300
 
     # Optional alert webhook. When set, new alerts are POSTed as JSON with
     # an HMAC-SHA256 signature header (X-Siem-Signature) if a secret is set.

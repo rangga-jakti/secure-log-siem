@@ -136,6 +136,8 @@ MITRE = {
     "beaconing": ("T1071", "Application Layer Protocol"),
     "brute_force_then_success": ("T1110", "Brute Force"),
     "recon_then_execution": ("T1046", "Network Service Discovery"),
+    "dns_tunneling": ("T1071.004", "DNS"),
+    "mass_file_change": ("T1486", "Data Encrypted for Impact"),
 }
 
 
@@ -259,6 +261,7 @@ def check_impossible_travel(db, event):
             models.Event.event_type == "login_success",
             models.Event.username == event.username,
             models.Event.id != event.id,
+            models.Event.received_at >= _window(48 * 3600),
         )
         .order_by(models.Event.received_at.desc())
         .first()
@@ -309,8 +312,10 @@ def check_beaconing(db, event):
         return None
     if not event.destination_ip:
         return None
-    events = (
-        db.query(models.Event)
+    # Only timestamps are needed, and only the most recent slice: an
+    # unbounded load would grow with the flood it is trying to detect.
+    rows = (
+        db.query(models.Event.received_at, models.Event.occurred_at)
         .filter(
             models.Event.event_type == "connection_attempt",
             models.Event.source_ip == event.source_ip,
@@ -318,12 +323,20 @@ def check_beaconing(db, event):
             models.Event.destination_port == event.destination_port,
             models.Event.received_at >= _window(settings.beaconing_window_seconds),
         )
-        .order_by(models.Event.received_at.asc())
+        .order_by(models.Event.received_at.desc())
+        .limit(200)
         .all()
     )
+    events = list(reversed(rows))
     if len(events) < settings.beaconing_min_events:
         return None
-    times = sorted(_event_time(e) for e in events)
+    times = sorted(
+        (row.occurred_at or row.received_at).replace(
+            tzinfo=(row.occurred_at or row.received_at).tzinfo or timezone.utc
+        )
+        for row in events
+        if row.received_at or row.occurred_at
+    )
     intervals = [
         (b - a).total_seconds() for a, b in zip(times, times[1:])
     ]
@@ -352,14 +365,14 @@ def check_correlations(db, event):
     alerts = []
     window_start = _window(settings.correlation_window_seconds)
     if event.event_type == "login_success" and event.source_ip:
-        failures = (
-            db.query(func.count(models.Event.id))
-            .filter(
+        failures = _capped_count(
+            db,
+            [
                 models.Event.event_type == "login_failed",
                 models.Event.source_ip == event.source_ip,
                 models.Event.received_at >= window_start,
-            )
-            .scalar()
+            ],
+            settings.brute_force_attempt_threshold,
         )
         if failures >= settings.brute_force_attempt_threshold:
             alerts.append(
@@ -373,14 +386,14 @@ def check_correlations(db, event):
                 )
             )
     if event.event_type == "process_start" and event.source_ip:
-        scans = (
-            db.query(func.count(models.Event.id))
-            .filter(
+        scans = _capped_count(
+            db,
+            [
                 models.Event.event_type == "connection_attempt",
                 models.Event.source_ip == event.source_ip,
                 models.Event.received_at >= window_start,
-            )
-            .scalar()
+            ],
+            settings.port_scan_port_threshold,
         )
         if scans >= settings.port_scan_port_threshold:
             alerts.append(
@@ -396,6 +409,69 @@ def check_correlations(db, event):
     return alerts
 
 
+def _capped_count(db, filters, cap):
+    """Count matching events, stopping at cap. Threshold rules only need
+    to know the line was crossed, and an uncapped count gets slower
+    exactly while an attack is flooding the table."""
+    capped = db.query(models.Event.id).filter(*filters).limit(cap).subquery()
+    return db.query(func.count()).select_from(capped).scalar()
+
+
+def check_dns_tunneling(db, event):
+    """Long, high-entropy-looking DNS labels in bulk = data smuggled out
+    over DNS. One long label is odd, a burst of them is a tunnel."""
+    if event.event_type != "dns_query" or not event.message:
+        return None
+    labels = event.message.strip().rstrip(".").split(".")
+    longest = max((len(label) for label in labels), default=0)
+    if longest < settings.dns_tunneling_label_length:
+        return None
+    filters = [
+        models.Event.event_type == "dns_query",
+        models.Event.received_at >= _window(settings.dns_tunneling_window_seconds),
+    ]
+    if event.source_ip:
+        filters.append(models.Event.source_ip == event.source_ip)
+    else:
+        filters.append(models.Event.source == event.source)
+    queries = _capped_count(db, filters, settings.dns_tunneling_query_threshold)
+    if queries >= settings.dns_tunneling_query_threshold:
+        return _alert(
+            "dns_tunneling",
+            models.Severity.high,
+            f"{event.source} sent at least {queries} DNS queries with labels "
+            f"up to {longest} chars within {settings.dns_tunneling_window_seconds}s",
+            event,
+        )
+    return None
+
+
+def check_mass_file_change(db, event):
+    """A burst of file renames, deletes, or writes on one host is the
+    visible edge of ransomware encryption or a wiper."""
+    if event.event_type not in ("file_rename", "file_delete", "file_write"):
+        return None
+    count = _capped_count(
+        db,
+        [
+            models.Event.event_type.in_(("file_rename", "file_delete", "file_write")),
+            models.Event.source == event.source,
+            models.Event.received_at
+            >= _window(settings.mass_file_change_window_seconds),
+        ],
+        settings.mass_file_change_threshold,
+    )
+    if count >= settings.mass_file_change_threshold:
+        return _alert(
+            "mass_file_change",
+            models.Severity.critical,
+            f"{event.source} changed at least {count} files within "
+            f"{settings.mass_file_change_window_seconds}s",
+            event,
+        )
+    return None
+
+
 RULES_BY_EVENT_TYPE = {
     "login_failed": [check_brute_force, check_credential_stuffing],
     "login_success": [check_impossible_travel],
@@ -406,6 +482,10 @@ RULES_BY_EVENT_TYPE = {
     "sudo_command": [check_privilege_escalation],
     "data_transfer": [check_data_exfiltration],
     "file_upload": [check_data_exfiltration],
+    "dns_query": [check_dns_tunneling],
+    "file_rename": [check_mass_file_change],
+    "file_delete": [check_mass_file_change],
+    "file_write": [check_mass_file_change],
 }
 
 

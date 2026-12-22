@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import auth_router, ingest, events, alerts
+from app.routers import auth_router, ingest, events, alerts, stats
 
 # Schema is managed by Alembic migrations (see alembic/), not create_all().
 # Run `alembic upgrade head` before starting the app for the first time.
@@ -44,6 +44,7 @@ app.include_router(auth_router.router)
 app.include_router(ingest.router)
 app.include_router(events.router)
 app.include_router(alerts.router)
+app.include_router(stats.router)
 
 
 @app.get("/health", tags=["meta"])

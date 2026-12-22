@@ -70,6 +70,8 @@ class Event(Base):
             "received_at",
             "destination_port",
         ),
+        Index("ix_events_user_type_received", "username", "event_type", "received_at"),
+        Index("ix_events_source_received", "source", "received_at"),
     )
 
 
@@ -95,6 +97,11 @@ class Alert(Base):
     assignee = Column(String(128), nullable=True)
     acknowledged_at = Column(DateTime(timezone=True), nullable=True)
     closed_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_alerts_rule_ip_created", "rule_name", "source_ip", "created_at"),
+        Index("ix_alerts_severity_created", "severity", "created_at"),
+    )
 
     notes = relationship("AlertNote", back_populates="alert", cascade="all, delete-orphan")
     triggering_event = relationship("Event", back_populates="alerts")

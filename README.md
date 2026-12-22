@@ -37,8 +37,13 @@ a behavior pattern.
 
 ## Dashboard
 
-A companion Next.js console for browsing events/alerts visually instead of
-through Swagger, see [siem-dashboard](https://github.com/rangga-jakti/siem-dashboard).
+A companion Next.js SOC console, see
+[siem-dashboard](https://github.com/rangga-jakti/siem-dashboard): severity
+donut, real-time alerts, global threat map, agent status, 24-hour timeline,
+and top threat sources in a dark green console theme. Its `/demo` page uses
+simulated traffic labeled as demo in the UI, never presented as live data.
+The backend serves the aggregates from `GET /stats/soc`, computed in SQL so
+the dashboard does not download raw events to count them in the browser.
 
 ## Why this exists
 
@@ -148,6 +153,7 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 
 CI runs the same suite with a coverage floor, so a change that drops
 critical-path coverage fails the build instead of slipping through.
+Current suite: 48 tests, 92.31% coverage.
 
 ## Ingestion
 
@@ -294,7 +300,7 @@ app/
     rules.py             Real-time rule engine
     anomaly.py            Batch IsolationForest scan
   routers/
-    auth_router.py, ingest.py, events.py, alerts.py
+    auth_router.py, ingest.py, events.py, alerts.py, stats.py
 scripts/
   seed_demo_data.py       Simulates an attack against a running instance
 tests/
@@ -302,6 +308,7 @@ tests/
   test_ingest.py          End-to-end auth + ingest + alert tests
   test_ingestion.py       Syslog parsing and deduplication tests
   test_detection.py       Detection library and correlation tests
+  test_soc.py             SOC stats endpoint, DNS tunneling, mass file change
   test_security.py        Auth failure, expired token, validation, rate
                           limits, headers, legacy hash migration
 ```
