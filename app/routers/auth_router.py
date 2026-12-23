@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import models, schemas, auth
@@ -31,7 +32,15 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
         is_admin=is_first_user,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two registrations for the same username raced past the check
+        # above; the unique constraint is the real guard.
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Username already taken"
+        )
     db.refresh(user)
     return user
 
@@ -39,11 +48,13 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
 @router.post("/login", response_model=schemas.Token, dependencies=[Depends(rate_limit_login)])
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.query(models.User).filter(models.User.username == form_data.username).first()
-    password_ok, needs_rehash = (
-        auth.verify_password_with_upgrade(form_data.password, user.hashed_password)
-        if user
-        else (False, False)
-    )
+    if user:
+        password_ok, needs_rehash = auth.verify_password_with_upgrade(
+            form_data.password, user.hashed_password
+        )
+    else:
+        auth.verify_dummy_password(form_data.password)
+        password_ok, needs_rehash = False, False
     if not user or not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

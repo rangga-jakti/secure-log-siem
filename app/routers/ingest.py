@@ -113,7 +113,15 @@ async def ingest_syslog(
     Recognized auth messages are promoted to typed events (login_failed,
     login_success, privilege_escalation) for the rule engine.
     """
-    body = (await request.body()).decode("utf-8", errors="replace")
+    raw_body = await request.body()
+    # The batch cap only applies after parsing, so bound the raw body
+    # first: a syslog batch is lines of text, 1 MiB is already generous.
+    if len(raw_body) > 1_048_576:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Syslog body too large: max 1048576 bytes",
+        )
+    body = raw_body.decode("utf-8", errors="replace")
     events_in: List[schemas.EventIn] = []
     for number, line in enumerate(body.splitlines(), start=1):
         if not line.strip():

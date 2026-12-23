@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -13,9 +14,14 @@ router = APIRouter(prefix="/alerts", tags=["alerts"])
 @router.get("", response_model=List[schemas.AlertOut])
 def list_alerts(
     resolved: Optional[bool] = None,
-    status_filter: Optional[str] = Query(default=None, alias="status"),
+    status_filter: Optional[str] = Query(
+        default=None,
+        alias="status",
+        pattern="^(new|acknowledged|investigating|resolved|closed)$",
+    ),
     severity: Optional[models.Severity] = None,
-    limit: int = Query(default=100, le=1000),
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _user: models.User = Depends(auth.get_current_user),
 ):
@@ -26,7 +32,12 @@ def list_alerts(
         query = query.filter(models.Alert.status == status_filter)
     if severity is not None:
         query = query.filter(models.Alert.severity == severity)
-    return query.order_by(models.Alert.created_at.desc()).limit(limit).all()
+    return (
+        query.order_by(models.Alert.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
 
 
 @router.patch("/{alert_id}/resolve", response_model=schemas.AlertOut)
@@ -40,6 +51,8 @@ def resolve_alert(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found")
     alert.resolved = True
     alert.status = "resolved"
+    if alert.closed_at is None:
+        alert.closed_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(alert)
     return alert
@@ -92,7 +105,6 @@ def update_alert(
     Investigation workflow: acknowledge, assign, investigate, resolve, close.
     Status and the legacy resolved flag are kept in sync.
     """
-    from datetime import datetime, timezone
 
     alert = _get_alert_or_404(db, alert_id)
     if payload.assignee is not None:

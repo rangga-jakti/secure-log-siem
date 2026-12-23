@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional, List
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app import models, schemas, auth
@@ -17,11 +17,13 @@ def list_events(
     source_ip: Optional[str] = None,
     since: Optional[datetime] = None,
     until: Optional[datetime] = None,
-    limit: int = Query(default=100, le=1000),
-    offset: int = 0,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _user: models.User = Depends(auth.get_current_user),
 ):
+    if since and until and since > until:
+        raise HTTPException(status_code=422, detail="since must not be after until")
     query = db.query(models.Event)
     if source:
         query = query.filter(models.Event.source == source)
