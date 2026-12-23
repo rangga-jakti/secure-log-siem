@@ -25,6 +25,17 @@ def _check(bucket: str, client_ip: str, limit: int) -> None:
     now = time.monotonic()
     key = (bucket, client_ip)
     with _lock:
+        # Bound memory: buckets for IPs that never come back would
+        # otherwise accumulate for the life of the process. Sweep the
+        # stale ones once the table grows past a generous size.
+        if len(_buckets) > 10_000:
+            stale = [
+                k
+                for k, v in _buckets.items()
+                if not v or now - v[-1] >= WINDOW_SECONDS
+            ]
+            for k in stale:
+                del _buckets[k]
         hits = [t for t in _buckets[key] if now - t < WINDOW_SECONDS]
         if len(hits) >= limit:
             _buckets[key] = hits

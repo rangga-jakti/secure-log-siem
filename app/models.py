@@ -86,6 +86,10 @@ class Alert(Base):
     rule_name = Column(String(128), nullable=False)
     severity = Column(Enum(Severity), default=Severity.medium, nullable=False)
     description = Column(Text, nullable=False)
+    # Host/agent that reported the triggering event. Host-based rules
+    # (mass file change, privilege escalation) often have no source_ip,
+    # and suppression keys on this column for those instead.
+    source = Column(String(128), index=True, nullable=True)
     source_ip = Column(String(45), index=True, nullable=True)
     resolved = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
@@ -100,6 +104,7 @@ class Alert(Base):
 
     __table_args__ = (
         Index("ix_alerts_rule_ip_created", "rule_name", "source_ip", "created_at"),
+        Index("ix_alerts_rule_source_created", "rule_name", "source", "created_at"),
         Index("ix_alerts_severity_created", "severity", "created_at"),
     )
 

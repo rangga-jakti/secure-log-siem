@@ -26,6 +26,7 @@ def alert_payload(alert: models.Alert) -> dict:
         "rule_name": alert.rule_name,
         "severity": alert.severity.value if alert.severity else None,
         "description": alert.description,
+        "source": alert.source,
         "source_ip": alert.source_ip,
         "status": alert.status,
         "mitre_technique_id": alert.mitre_technique_id,
