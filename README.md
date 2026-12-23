@@ -153,7 +153,7 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 
 CI runs the same suite with a coverage floor, so a change that drops
 critical-path coverage fails the build instead of slipping through.
-Current suite: 48 tests, 92.31% coverage.
+Current suite: 58 tests. CI enforces an 80% coverage floor on every run.
 
 ## Ingestion
 
@@ -184,11 +184,22 @@ Every alert carries a MITRE ATT&CK technique mapping for triage.
 | `impossible_travel` | Same user, two places, faster than a plane | T1078 Valid Accounts |
 | `beaconing` | Regular-interval connections to one destination | T1071 Application Layer Protocol |
 | `brute_force_then_success` | Correlation: failures then a success, same IP | T1110 Brute Force |
-| `recon_then_execution` | Correlation: scanning then suspicious process | T1046 Network Service Discovery |
+| `recon_then_execution` | Correlation: scanning then a watched process | T1046 Network Service Discovery |
+| `dns_tunneling` | Burst of DNS queries carrying long labels | T1071.004 DNS |
+| `mass_file_change` | Burst of file renames, deletes, or writes on one host | T1486 Data Encrypted for Impact |
 
 Thresholds are environment-configurable; see `.env.example`. Events may
 carry `destination_ip`, `bytes_out`, `country`, `latitude`, `longitude`,
 and `occurred_at` to feed the geo, volume, and timing rules.
+
+Alert suppression keys on the source IP when an event has one and on the
+reporting host when it does not, so host-based rules like mass file
+change produce one alert per burst instead of one per file past the
+threshold. The anomaly scan uses the same window, so re-running it over
+the same population does not restack the same alerts. DNS tunneling
+counts only queries that actually carry a long label, and the recon
+correlation only fires when the process that follows a scan is a watched
+tool, not any process at all.
 
 ## Alert investigation and webhooks
 
@@ -241,6 +252,15 @@ with sample payloads in `examples/`.
   `Referrer-Policy`, `Permissions-Policy`, and HSTS on HTTPS) are set on
   every response.
 - **Ingest API key** is compared in constant time.
+- **Login timing** does not reveal registered usernames: an unknown
+  username still spends a bcrypt verification against a dummy hash.
+- **Input bounds.** Event messages and raw payloads are size-capped,
+  syslog bodies are capped at 1 MiB, pagination parameters are range
+  checked, and the JWT algorithm is allowlisted to HMAC variants so a
+  bad `.env` value cannot weaken token verification.
+- **Container** runs as a non-root user with a healthcheck, and
+  `.dockerignore` keeps `.env` out of image layers. Deployment notes
+  are in [SECURITY.md](SECURITY.md).
 - **Admin bootstrap.** While the users table is completely empty, the
   first registered user becomes admin (`is_admin: true`), so a fresh
   install has an account that can run admin-only endpoints without
@@ -260,14 +280,20 @@ with sample payloads in `examples/`.
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
+| `GET /health` | none | Liveness check |
 | `POST /auth/register` | none | Create a user (first user = admin while no users exist, see Security) |
 | `POST /auth/login` | none | Get a JWT |
 | `POST /ingest` | API key header | Push one event or a batch; runs rule engine inline |
 | `POST /ingest/syslog` | API key header | Push RFC 5424 / RFC 3164 syslog lines as text/plain |
-| `GET /events` | JWT | Query/filter stored events |
-| `GET /alerts` | JWT | Query alerts, filter by resolved/severity |
+| `GET /events` | JWT | Query/filter stored events, paginated with `limit`/`offset` |
+| `GET /alerts` | JWT | Query alerts, filter by resolved/status/severity, paginated |
+| `GET /alerts/{id}` | JWT | Read one alert |
+| `PATCH /alerts/{id}` | JWT | Investigation workflow: status and assignee |
 | `PATCH /alerts/{id}/resolve` | JWT | Mark an alert resolved |
+| `POST /alerts/{id}/notes` | JWT | Add an analyst note |
+| `GET /alerts/{id}/notes` | JWT | List analyst notes |
 | `POST /alerts/scan-anomalies` | JWT (admin) | Run the IsolationForest batch scan |
+| `GET /stats/soc` | JWT | Server-side SOC aggregates for the dashboard |
 
 ## What's deliberately out of scope for this MVP
 
@@ -277,13 +303,18 @@ with sample payloads in `examples/`.
   volume, the first change would be to push raw events onto a queue
   (Redis Streams / Kafka) and have a worker run detection, so ingest
   latency doesn't depend on detection latency.
+- **Async webhook delivery.** Webhooks are sent synchronously after
+  the ingest commit, one POST per alert with a short timeout. A slow
+  receiver adds latency to that ingest response; a queue with retries
+  is the production shape.
 - **Distributed rate limiting / IP reputation feeds.** Login and ingest
   have a per-process, per-IP rate limit (see Security below), but it is not
   shared across replicas and there is no IP reputation feed. The rule
   engine stays intentionally simple and self-contained so it doesn't depend
   on external threat-intel services.
-- **Frontend dashboard.** This is a backend portfolio piece by design,
-  everything is inspectable through `/docs` (Swagger UI).
+- **Frontend in this repo.** The SOC console lives in its own repo
+  (see Dashboard above); this backend stays inspectable through
+  `/docs` (Swagger UI) and the `/stats/soc` aggregates.
 
 ## Project layout
 
@@ -311,6 +342,7 @@ tests/
   test_soc.py             SOC stats endpoint, DNS tunneling, mass file change
   test_security.py        Auth failure, expired token, validation, rate
                           limits, headers, legacy hash migration
+  test_hardening.py       Detection precision and API hardening regressions
 ```
 ## Real-world integration
 This backend also ingests live events from [windows-security-monitor](https://github.com/rangga-jakti/windows-security-monitor),
