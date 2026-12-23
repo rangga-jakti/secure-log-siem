@@ -12,6 +12,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app import models, schemas
@@ -29,7 +30,11 @@ def event_fingerprint(event_in: schemas.EventIn) -> str:
         "raw_payload": event_in.raw_payload,
         "destination_ip": event_in.destination_ip,
         "bytes_out": event_in.bytes_out,
-        "country": event_in.country,
+        # Normalized the same way storage normalizes it, so "us" and
+        # "US" fingerprint as the same event instead of two.
+        "country": event_in.country.upper() if event_in.country else None,
+        "latitude": event_in.latitude,
+        "longitude": event_in.longitude,
         "occurred_at": event_in.occurred_at.isoformat() if event_in.occurred_at else None,
     }
     blob = json.dumps(canonical, sort_keys=True, default=str).encode("utf-8")
@@ -91,6 +96,10 @@ def parse_syslog(line: str) -> Optional[schemas.EventIn]:
         return None
     parts = match.groupdict()
     pri = int(parts["pri"])
+    # Priority is facility * 8 + severity, facilities run 0 to 23, so
+    # anything above 191 is not a real syslog priority.
+    if pri > 191:
+        return None
     facility, severity = divmod(pri, 8)
     message = parts["message"].strip()
 
@@ -102,19 +111,27 @@ def parse_syslog(line: str) -> Optional[schemas.EventIn]:
 
     username_match = re.search(r"\bfor (?:invalid user )?(\S+)", message)
     ip_match = re.search(r"\bfrom (\d{1,3}(?:\.\d{1,3}){3})\b", message)
+    source_ip = None
+    if ip_match and all(int(octet) <= 255 for octet in ip_match.group(1).split(".")):
+        source_ip = ip_match.group(1)
 
-    return schemas.EventIn(
-        source=parts["host"],
-        event_type=event_type,
-        source_ip=ip_match.group(1) if ip_match else None,
-        username=username_match.group(1) if username_match else None,
-        message=message,
-        raw_payload={
-            "format": "syslog",
-            "facility": facility,
-            "severity": _SEVERITY_NAMES[severity],
-            "app": parts["app"],
-            "timestamp": parts["timestamp"],
-            "line": line,
-        },
-    )
+    try:
+        return schemas.EventIn(
+            source=parts["host"],
+            event_type=event_type,
+            source_ip=source_ip,
+            username=username_match.group(1) if username_match else None,
+            message=message,
+            raw_payload={
+                "format": "syslog",
+                "facility": facility,
+                "severity": _SEVERITY_NAMES[severity],
+                "app": parts["app"],
+                "timestamp": parts["timestamp"],
+                "line": line,
+            },
+        )
+    except ValidationError:
+        # An over-long host or username is a malformed line for this
+        # API, reported as 422 by the caller, never a 500.
+        return None

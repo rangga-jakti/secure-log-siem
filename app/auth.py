@@ -28,6 +28,21 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(_prehash(password), bcrypt.gensalt()).decode("utf-8")
 
 
+_dummy_hash: Optional[str] = None
+
+
+def verify_dummy_password(plain: str) -> None:
+    """Spend the same bcrypt time as a real verification.
+
+    Login calls this when the username does not exist, so response
+    timing does not reveal which usernames are registered.
+    """
+    global _dummy_hash
+    if _dummy_hash is None:
+        _dummy_hash = hash_password("dummy-password-for-timing-only")
+    verify_password(plain, _dummy_hash)
+
+
 def verify_password(plain: str, hashed: str) -> bool:
     ok, _needs_rehash = verify_password_with_upgrade(plain, hashed)
     return ok
