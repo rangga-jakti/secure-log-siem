@@ -1,0 +1,16 @@
+# Secrets and local state must never enter the image. Without this file
+# the Dockerfile COPY would bake a developer's .env into an image layer.
+.env
+.env.*
+!.env.example
+.git
+.github
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+*.db
+venv/
+.venv/
+.DS_Store
