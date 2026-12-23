@@ -98,8 +98,30 @@ def scan_for_anomalies(db: Session, lookback_hours: int = 24) -> list[models.Ale
 
     outliers = df[df["anomaly_score"] == -1].sort_values("score_raw")
 
+    # Same suppression window as the rule engine: re-running the scan
+    # over the same population must not stack a fresh copy of every
+    # anomaly alert each time. A source already flagged inside the
+    # window is one open incident, not a new one per scan.
+    suppression_start = datetime.now(timezone.utc) - timedelta(
+        seconds=settings.alert_suppression_window_seconds
+    )
+    recently_flagged = set()
+    if db is not None:
+        rows = (
+            db.query(models.Alert.source_ip)
+            .filter(
+                models.Alert.rule_name == "anomaly_ml",
+                models.Alert.created_at >= suppression_start,
+                models.Alert.source_ip.isnot(None),
+            )
+            .all()
+        )
+        recently_flagged = {ip for (ip,) in rows}
+
     alerts = []
     for _, row in outliers.iterrows():
+        if row.source_ip in recently_flagged:
+            continue
         alerts.append(
             models.Alert(
                 rule_name="anomaly_ml",

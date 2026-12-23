@@ -3,6 +3,7 @@ Rule-based detection. Deliberately simple and explainable, every alert this
 layer produces can be traced to one plain-English condition. This is what
 runs on every single ingested event, before the heavier anomaly model.
 """
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -47,8 +48,9 @@ def check_brute_force(db: Session, event: models.Event) -> Optional[models.Alert
                 f"At least {recent_failures} failed login attempts from {event.source_ip} "
                 f"within {settings.brute_force_window_seconds}s"
             ),
+            source=event.source,
             source_ip=event.source_ip,
-            triggering_event=event,
+            triggering_event_id=event.id,
         )
     return None
 
@@ -85,10 +87,27 @@ def check_port_scan(db: Session, event: models.Event) -> Optional[models.Alert]:
                 f"{event.source_ip} touched at least {distinct_ports} distinct ports "
                 f"within {settings.port_scan_window_seconds}s"
             ),
+            source=event.source,
             source_ip=event.source_ip,
-            triggering_event=event,
+            triggering_event_id=event.id,
         )
     return None
+
+
+# Word boundaries matter: a plain substring check flags "sync.exe" for
+# containing "nc.exe". The lookarounds require the tool name to stand on
+# its own, while still allowing a path prefix and an ".exe" suffix.
+_WATCHED_PROCESS = re.compile(
+    r"(?<![\w.-])(mimikatz|psexec|procdump|netcat|nc\.exe)(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def _watched_process_hit(message) -> Optional[str]:
+    if not message:
+        return None
+    match = _WATCHED_PROCESS.search(message)
+    return match.group(1).lower() if match else None
 
 
 def check_privileged_process(db: Session, event: models.Event) -> Optional[models.Alert]:
@@ -98,20 +117,18 @@ def check_privileged_process(db: Session, event: models.Event) -> Optional[model
     like windows-security-monitor). Static list kept short and explicit on
     purpose, this is a tripwire, not a full detection product.
     """
-    watched_process_keywords = {"mimikatz", "psexec", "procdump", "netcat", "nc.exe"}
-
-    if event.event_type != "process_start" or not event.message:
+    if event.event_type != "process_start":
         return None
 
-    lowered = event.message.lower()
-    hit = next((kw for kw in watched_process_keywords if kw in lowered), None)
+    hit = _watched_process_hit(event.message)
     if hit:
         return models.Alert(
             rule_name="suspicious_process",
             severity=models.Severity.critical,
             description=f"Watched process pattern '{hit}' seen on {event.source}: {event.message}",
+            source=event.source,
             source_ip=event.source_ip,
-            triggering_event=event,
+            triggering_event_id=event.id,
         )
     return None
 
@@ -147,8 +164,9 @@ def _alert(rule_name, severity, description, event):
         rule_name=rule_name,
         severity=severity,
         description=description,
+        source=event.source,
         source_ip=event.source_ip,
-        triggering_event=event,
+        triggering_event_id=event.id,
         mitre_technique_id=technique_id,
         mitre_technique_name=technique_name,
     )
@@ -385,7 +403,11 @@ def check_correlations(db, event):
                     event,
                 )
             )
-    if event.event_type == "process_start" and event.source_ip:
+    if (
+        event.event_type == "process_start"
+        and event.source_ip
+        and _watched_process_hit(event.message)
+    ):
         scans = _capped_count(
             db,
             [
@@ -417,30 +439,48 @@ def _capped_count(db, filters, cap):
     return db.query(func.count()).select_from(capped).scalar()
 
 
+def _longest_label(message: str) -> int:
+    labels = message.strip().rstrip(".").split(".")
+    return max((len(label) for label in labels), default=0)
+
+
 def check_dns_tunneling(db, event):
-    """Long, high-entropy-looking DNS labels in bulk = data smuggled out
-    over DNS. One long label is odd, a burst of them is a tunnel."""
+    """Long DNS labels in bulk = data smuggled out over DNS. One long
+    label is odd, a burst of them is a tunnel. Only queries that actually
+    carry a long label count toward the threshold, so a busy resolver
+    with normal traffic plus one odd name does not trip the rule."""
     if event.event_type != "dns_query" or not event.message:
         return None
-    labels = event.message.strip().rstrip(".").split(".")
-    longest = max((len(label) for label in labels), default=0)
+    longest = _longest_label(event.message)
     if longest < settings.dns_tunneling_label_length:
         return None
-    filters = [
+    query = db.query(models.Event.message).filter(
         models.Event.event_type == "dns_query",
         models.Event.received_at >= _window(settings.dns_tunneling_window_seconds),
-    ]
+        # A long label makes the whole name at least that long, so this
+        # SQL prefilter is a safe necessary condition; the exact label
+        # check below runs on the small candidate set that survives it.
+        func.length(models.Event.message) >= settings.dns_tunneling_label_length,
+    )
     if event.source_ip:
-        filters.append(models.Event.source_ip == event.source_ip)
+        query = query.filter(models.Event.source_ip == event.source_ip)
     else:
-        filters.append(models.Event.source == event.source)
-    queries = _capped_count(db, filters, settings.dns_tunneling_query_threshold)
-    if queries >= settings.dns_tunneling_query_threshold:
+        query = query.filter(models.Event.source == event.source)
+    long_label_queries = 0
+    for (message,) in (
+        query.order_by(models.Event.received_at.desc()).limit(1000).all()
+    ):
+        if message and _longest_label(message) >= settings.dns_tunneling_label_length:
+            long_label_queries += 1
+            if long_label_queries >= settings.dns_tunneling_query_threshold:
+                break
+    if long_label_queries >= settings.dns_tunneling_query_threshold:
         return _alert(
             "dns_tunneling",
             models.Severity.high,
-            f"{event.source} sent at least {queries} DNS queries with labels "
-            f"up to {longest} chars within {settings.dns_tunneling_window_seconds}s",
+            f"{event.source} sent at least {long_label_queries} DNS queries "
+            f"with labels up to {longest} chars within "
+            f"{settings.dns_tunneling_window_seconds}s",
             event,
         )
     return None
@@ -489,24 +529,32 @@ RULES_BY_EVENT_TYPE = {
 }
 
 
-def _recently_alerted(db: Session, rule_name: str, source_ip) -> bool:
-    """True if this rule already fired for this source IP inside the
+def _recently_alerted(db: Session, alert: models.Alert) -> bool:
+    """True if this rule already fired for the same identity inside the
     suppression window. Threshold rules stay true for every event past
     the threshold, so without this check one burst produces a stack of
-    identical alerts and trains the operator to ignore the queue."""
-    if not source_ip:
-        return False
-    window_start = _window(settings.alert_suppression_window_seconds)
-    return (
-        db.query(models.Alert.id)
-        .filter(
-            models.Alert.rule_name == rule_name,
-            models.Alert.source_ip == source_ip,
-            models.Alert.created_at >= window_start,
-        )
-        .first()
-        is not None
+    identical alerts and trains the operator to ignore the queue.
+
+    Identity is the source IP when the event has one. Host-based rules
+    (mass file change, privilege escalation) often have no IP, so those
+    key on the reporting host instead; keying them on a missing IP used
+    to skip suppression entirely and flood the queue.
+    """
+    query = db.query(models.Alert.id).filter(
+        models.Alert.rule_name == alert.rule_name,
+        models.Alert.created_at
+        >= _window(settings.alert_suppression_window_seconds),
     )
+    if alert.source_ip:
+        query = query.filter(models.Alert.source_ip == alert.source_ip)
+    elif alert.source:
+        query = query.filter(
+            models.Alert.source == alert.source,
+            models.Alert.source_ip.is_(None),
+        )
+    else:
+        return False
+    return query.first() is not None
 
 
 def run_rules(db: Session, event: models.Event) -> list[models.Alert]:
@@ -526,17 +574,16 @@ def run_rules(db: Session, event: models.Event) -> list[models.Alert]:
             alert.mitre_technique_id, alert.mitre_technique_name = MITRE[
                 alert.rule_name
             ]
-    # One incident, one alert per rule per source IP per suppression
+    # One incident, one alert per rule per identity per suppression
     # window. The first alert carries the signal; repeats inside the
     # window are held back instead of flooding the queue.
     kept = []
     seen = set()
     for alert in triggered:
-        key = (alert.rule_name, alert.source_ip)
-        if key in seen:
+        key = (alert.rule_name, alert.source_ip or alert.source)
+        if key in seen or _recently_alerted(db, alert):
+            alert.triggering_event_id = None
             continue
         seen.add(key)
-        if _recently_alerted(db, alert.rule_name, alert.source_ip):
-            continue
         kept.append(alert)
     return kept
